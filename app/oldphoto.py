@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import shutil
 import unicodedata
 import uuid
 from datetime import datetime
@@ -41,6 +42,14 @@ def lonlat_to_merc(lon: float, lat: float) -> tuple[float, float]:
 
 def merc_to_lonlat(x: float, y: float) -> tuple[float, float]:
     return math.degrees(x / R_EARTH), math.degrees(2 * math.atan(math.exp(y / R_EARTH)) - math.pi / 2)
+
+
+def tokyo_to_jgd(lat: float, lon: float) -> tuple[float, float]:
+    """旧日本測地系（2002年3月まで日本の地図で使われた）の緯度経度を、今の世界測地系に直す。
+    簡易な近似式で、誤差は数m程度。茨城あたりでは、北へ約350m・西へ約300m動く。"""
+    lat2 = lat - 0.00010695 * lat + 0.000017464 * lon + 0.0046017
+    lon2 = lon - 0.000046038 * lat - 0.000083043 * lon + 0.010040
+    return lat2, lon2
 
 
 def parse_coord(text: str, kind: str) -> float:
@@ -88,7 +97,10 @@ def save_upload(data: bytes, filename: str) -> dict:
     if filename.lower().endswith(".pdf"):
         import pypdfium2 as pdfium
 
-        pil = pdfium.PdfDocument(data)[0].render(scale=300 / 72).to_pil().convert("RGB")
+        try:
+            pil = pdfium.PdfDocument(data)[0].render(scale=300 / 72).to_pil().convert("RGB")
+        except Exception as e:  # 壊れたPDFなど
+            raise ValueError("PDFを開けませんでした。別の形式（JPEG・PNG）で保存し直して試してください") from e
         img = cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
     else:
         img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -111,6 +123,18 @@ def save_upload(data: bytes, filename: str) -> dict:
     return meta
 
 
+def archive_stem(stem: str) -> list[str]:
+    """境界のファイル（と書き込みの切り抜き・確認画像）を data/boundaries/_archive/ に移す。消さないので戻せる。"""
+    dest = BOUNDARIES / "_archive"
+    dest.mkdir(parents=True, exist_ok=True)
+    moved = []
+    for f in [BOUNDARIES / f"{stem}.geojson", *BOUNDARIES.glob(f"{stem}_memo_*.png"), *BOUNDARIES.glob(f"{stem}_check.png")]:
+        if f.exists():
+            shutil.move(str(f), str(dest / f.name))
+            moved.append(f.name)
+    return moved
+
+
 def list_photos() -> list[dict]:
     if not PHOTOS.exists():
         return []
@@ -129,11 +153,22 @@ def blue_mask(bgr: np.ndarray) -> np.ndarray:
     return cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
 
 
+def check_pen_color(pen_rgb: list[int]) -> None:
+    """拾った色が灰色・白・黒に近いと、地面や木まで線として拾ってしまうので断る。"""
+    if len(pen_rgb) != 3 or not all(0 <= int(c) <= 255 for c in pen_rgb):
+        raise ValueError("ペンの色が正しくありません")
+    _h, s, v = cv2.cvtColor(np.uint8([[pen_rgb[::-1]]]), cv2.COLOR_BGR2HSV)[0, 0].astype(int)
+    if s < 70 or v < 50:
+        raise ValueError("拾った色が灰色や黒に近く、写真の地面と見分けられません。"
+                         "線の太い所を拡大してクリックし直すか、「標準に戻す」を押してください。")
+
+
 def pen_mask(bgr: np.ndarray, pen_rgb: list[int] | None) -> np.ndarray:
     """境界のペン。色の指定がなければ赤〜オレンジ〜ピンク。指定があれば、その色に近いものだけ。"""
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     h, s, v = cv2.split(hsv)
     if pen_rgb:
+        check_pen_color(pen_rgb)
         ph, ps, pv = cv2.cvtColor(np.uint8([[pen_rgb[::-1]]]), cv2.COLOR_BGR2HSV)[0, 0].astype(int)
         dh = np.minimum(np.abs(h.astype(int) - ph), 180 - np.abs(h.astype(int) - ph))
         m = (dh <= 10) & (s >= max(60, ps - 70)) & (v >= max(40, pv - 90))
@@ -245,16 +280,59 @@ def apply_h(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
     return p[:, :2] / p[:, 2:3]
 
 
-def georeference(pid: str, refs: list[dict], method: str = "auto") -> dict:
+def effective_matrix(g: dict) -> np.ndarray:
+    """位置合わせの変換に、手で動かした分（微調整）を足したもの。"""
+    H = np.float64(g["matrix"])
+    east, north = g.get("offset_m") or (0.0, 0.0)
+    k = g.get("k") or 1.0
+    T = np.float64([[1, 0, east / k], [0, 1, north / k], [0, 0, 1]])
+    return T @ H
+
+
+def _shifted_coords(g: dict) -> list[list[float]]:
+    east, north = g.get("offset_m") or (0.0, 0.0)
+    k = g.get("k") or 1.0
+    out = []
+    for lon, lat in g["preview"]["base_coordinates"]:
+        x, y = lonlat_to_merc(lon, lat)
+        out.append(list(merc_to_lonlat(x + east / k, y + north / k)))
+    return out
+
+
+MAX_OFFSET_M = 3000
+
+
+def set_offset(pid: str, east_m: float, north_m: float) -> dict:
+    """重ねた写真を、東西・南北に平行移動して合わせる（微調整）。単位は地上のm。"""
+    meta = load_meta(pid)
+    g = meta.get("georef")
+    if not g:
+        raise ValueError("先に位置合わせをしてください")
+    if not (math.isfinite(east_m) and math.isfinite(north_m)) or math.hypot(east_m, north_m) > MAX_OFFSET_M:
+        raise ValueError(f"動かす量は {MAX_OFFSET_M} m までです。大きくずれているときは、基準点の数字か「測地系」を見直してください")
+    g["offset_m"] = [round(float(east_m), 2), round(float(north_m), 2)]
+    g["preview"]["coordinates"] = _shifted_coords(g)
+    save_meta(pid, meta)
+    return g
+
+
+def georeference(pid: str, refs: list[dict], method: str = "auto", datum: str = "jgd") -> dict:
+    if datum not in ("jgd", "tokyo"):
+        raise ValueError("測地系は jgd（今の地図）か tokyo（旧日本測地系）です")
     meta = load_meta(pid)
     used, img_pts, merc_pts = [], [], []
     for r in refs:
         if str(r.get("lat", "")).strip() == "" or str(r.get("lon", "")).strip() == "":
             continue
         lat, lon = parse_coord(r["lat"], "緯度"), parse_coord(r["lon"], "経度")
+        row = {**r, "lat": f"{lat:.6f}", "lon": f"{lon:.6f}"}
+        # 地図をクリックして決めた点は、今の地図の座標なので直さない
+        if datum == "tokyo" and not r.get("from_map"):
+            lat, lon = tokyo_to_jgd(lat, lon)
+            row["lat_jgd"], row["lon_jgd"] = f"{lat:.6f}", f"{lon:.6f}"
         img_pts.append([float(r["x"]), float(r["y"])])
         merc_pts.append(lonlat_to_merc(lon, lat))
-        used.append({**r, "lat": f"{lat:.6f}", "lon": f"{lon:.6f}"})
+        used.append(row)
     img_pts, merc_pts = np.float64(img_pts), np.float64(merc_pts)
     H, method = fit_transform(img_pts, merc_pts, method)
 
@@ -274,6 +352,10 @@ def georeference(pid: str, refs: list[dict], method: str = "auto") -> dict:
         worst["suspect"] = True
     else:
         note = ""
+    n = len(used)
+    if n < 5:
+        tip = f"いまの基準点は {n} 点です。あと {5 - n} 点以上、写真の四隅と真ん中あたりに足すと、写真のゆがみも直せて、打ち間違いにも気づけます。"
+        note = f"{note}\n{tip}" if note else tip
 
     # 確認用：写真を地図の向きに並べ直した画像
     img = load_original(pid)
@@ -291,23 +373,44 @@ def georeference(pid: str, refs: list[dict], method: str = "auto") -> dict:
     w_, n_ = merc_to_lonlat(x0, y1)
     e_, s_ = merc_to_lonlat(x1, y0)
 
+    coords = [[w_, n_], [e_, n_], [e_, s_], [w_, s_]]
     meta["refs"] = refs
     meta["georef"] = {
-        "method": method, "matrix": H.tolist(), "rms_m": round(rms, 1), "points": used,
+        "method": method, "datum": datum, "matrix": H.tolist(), "k": k, "offset_m": [0.0, 0.0],
+        "rms_m": round(rms, 1), "points": used, "note": note,
         "preview": {"url": f"/data/oldphotos/{pid}/aligned.png?v={int(datetime.now().timestamp())}",
-                    "coordinates": [[w_, n_], [e_, n_], [e_, s_], [w_, s_]]},
+                    "coordinates": coords, "base_coordinates": coords},
         "ground_m_per_px": round(gsd * k, 2),
     }
     save_meta(pid, meta)
-    return {**meta["georef"], "note": note}
+    return meta["georef"]
 
 
 # ---------- 4. 赤い線を取り出す ----------
+def _carry_over(feat: dict, old_feats: list[dict]) -> None:
+    """取り出し直したとき、前の結果で入力した名前・地番・状態を、同じ場所の境界に引き継ぐ。"""
+    ring = np.float64(feat["geometry"]["coordinates"][0])
+    cx, cy = ring[:-1].mean(axis=0)
+    for o in old_feats:
+        p = o.get("properties", {})
+        if not (p.get("所有者") or p.get("地番") or p.get("状態") not in (None, "聞き取り中")):
+            continue
+        try:
+            oring = np.float32(o["geometry"]["coordinates"][0])
+        except (KeyError, IndexError, ValueError):
+            continue
+        if cv2.pointPolygonTest(oring.reshape(-1, 1, 2), (float(cx), float(cy)), False) >= 0:
+            for key in ("所有者", "地番", "状態"):
+                if p.get(key):
+                    feat["properties"][key] = p[key]
+            return
+
+
 def extract(pid: str, pen_rgb: list[int] | None = None) -> dict:
     meta = load_meta(pid)
     if not meta.get("georef"):
         raise ValueError("先に位置合わせをしてください")
-    H = np.float64(meta["georef"]["matrix"])
+    H = effective_matrix(meta["georef"])
     img = load_original(pid)
     side = max(img.shape[:2])
     mask = pen_mask(img, pen_rgb)
@@ -363,6 +466,15 @@ def extract(pid: str, pen_rgb: list[int] | None = None) -> dict:
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     stem = f"photo-{pid}_{stamp}"
     BOUNDARIES.mkdir(parents=True, exist_ok=True)
+    # 同じ写真から前に取り出した結果は、重ならないよう片付ける（_archive に移すだけ。入力した名前も残る）
+    archived, old_feats = [], []
+    for old in sorted(BOUNDARIES.glob(f"photo-{pid}_*.geojson")):
+        try:
+            old_feats += json.loads(old.read_text(encoding="utf-8")).get("features", [])
+        except ValueError:
+            pass
+        archive_stem(old.stem)
+        archived.append(old.stem)
     features = []
     for n, (poly, color) in enumerate(polys, 1):
         merc = apply_h(H, poly.astype(np.float64))
@@ -385,7 +497,9 @@ def extract(pid: str, pen_rgb: list[int] | None = None) -> dict:
             near["properties"]["メモ画像"].append(name)
     for f in features:
         f["properties"].pop("_c")
-    fc = {"type": "FeatureCollection", "name": stem, "photo_id": pid, "rms_m": meta["georef"]["rms_m"], "features": features}
+        _carry_over(f, old_feats)
+    fc = {"type": "FeatureCollection", "name": stem, "photo_id": pid, "rms_m": meta["georef"]["rms_m"],
+          "datum": meta["georef"].get("datum", "jgd"), "offset_m": meta["georef"].get("offset_m", [0, 0]), "features": features}
     (BOUNDARIES / f"{stem}.geojson").write_text(json.dumps(fc, ensure_ascii=False, indent=1), encoding="utf-8")
 
     # 確認用（写真の上に、取り出した線）
@@ -396,7 +510,7 @@ def extract(pid: str, pen_rgb: list[int] | None = None) -> dict:
         cv2.circle(check, (int(r["x"]), int(r["y"])), max(6, side // 200), (0, 200, 0), max(2, side // 600))
     cv2.imencode(".png", check)[1].tofile(str(photo_dir(pid) / "check.png"))
 
-    return {"name": stem, "count": len(features), "memos": len(memos),
+    return {"name": stem, "count": len(features), "memos": len(memos), "archived": archived,
             "areas_m2": [f["properties"]["面積_m2"] for f in features],
             "check": f"/data/oldphotos/{pid}/check.png?v={stamp}",
             "polygons_px": [p.tolist() for p, _ in polys]}

@@ -11,3 +11,5 @@ data/contours/
 data/oldphotos/
 !data/aerial/.gitkeep
 !data/kozu/.gitkeep
+data/candidates/
+data/teacher/

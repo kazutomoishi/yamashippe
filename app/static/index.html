@@ -25,6 +25,12 @@
   .bnd-text { background:#FF3D7A; color:#fff; font-weight:700; font-size:14px; padding:3px 8px; border-radius:4px; white-space:nowrap; box-shadow:0 1px 3px rgba(0,0,0,.4); }
   .bnd-status, .bnd-hint { background:rgba(16,38,27,.85); color:#F3F0E6; font-size:11px; padding:1px 6px; border-radius:3px; white-space:nowrap; }
   .s-同意済み { background:#2F6B45; } .s-確認済み { background:#1F5F8B; }
+  .bnd-mini { display:none; background:#FF3D7A; color:#fff; font-weight:700; font-size:11px; min-width:18px; height:18px; line-height:18px; text-align:center; border-radius:9px; padding:0 4px; box-shadow:0 1px 2px rgba(0,0,0,.4); }
+  /* 引いて見ているときは札を小さく、もっと引いたら隠す（重なってぐちゃぐちゃにならないように） */
+  #map.z-mid .bnd-label img, #map.z-mid .bnd-status, #map.z-mid .bnd-hint { display:none; }
+  #map.z-mid .bnd-mini { display:block; }
+  #map.z-mid .bnd-text { font-size:11px; padding:1px 5px; }
+  #map.z-far .bnd-label { visibility:hidden; }
   #bnd-panel:empty { display:none; }
   #bnd-panel { margin-top:12px; background:#F3F0E6; color:#142218; border-radius:8px; padding:12px; }
   .bnd-form { font-size:12px; display:flex; flex-direction:column; gap:8px; }
@@ -36,6 +42,17 @@
   .bnd-form input, .bnd-form select { font-size:15px; padding:7px; border:1px solid #9AA79C; border-radius:4px; background:#fff; }
   .bnd-form .save { padding:9px; font-size:15px; font-weight:700; color:#fff; background:#10261B; border:0; border-radius:4px; cursor:pointer; }
   .bnd-form .msg { font-size:12px; color:#2F6B45; }
+  .tidy { margin:0 0 6px 26px; padding:2px 8px; font-size:11px; background:transparent; color:#C9D6C8; border:1px solid #4B6B57; border-radius:3px; cursor:pointer; }
+  .tidy:hover { color:#fff; border-color:#9CC48A; }
+  .bnd-row { display:flex; align-items:flex-start; gap:6px; }
+  .bnd-row label { flex:1; min-width:0; font-size:13px; line-height:1.4; padding:4px 0; align-items:flex-start; }
+  .bnd-row label input { margin-top:3px; }
+  .bnd-row label small { display:block; color:#9CC48A; font-size:11px; }
+  .bnd-row.old label { color:#8FA394; }
+  .bnd-row .tidy { margin:5px 0 0; flex:none; }
+  #tidy-all { width:100%; margin:0 0 8px; padding:6px; font-size:12px; background:#2F4B3A; color:#F3F0E6; border:1px solid #4B6B57; border-radius:4px; cursor:pointer; }
+  #tidy-all:hover { border-color:#9CC48A; }
+  details.old-results summary { font-size:12px; color:#9CC48A; cursor:pointer; padding:4px 0; }
   .kozu-table { font-size:12px; border-collapse:collapse; }
   .kozu-table th { text-align:left; white-space:nowrap; padding:2px 10px 2px 0; color:#4B574E; font-weight:600; }
   .kozu-table td { padding:2px 0; }
@@ -68,6 +85,14 @@
 
     <h2>公図</h2>
     <div id="kozu-list" class="empty">data/kozu に GeoJSON がありません。</div>
+
+    <h2>境界の候補</h2>
+    <div id="cand-list" class="empty">まだありません。古い写真の画面の「5 地図の材料」で作れます。</div>
+    <div id="cand-legend" style="display:none;font-size:12px;color:#C9D6C8;margin:2px 0 8px">
+      <label style="display:inline-flex;padding:2px 6px 2px 0"><input type="checkbox" class="cand-kind" value="尾根" checked><span style="color:#FF8C00">━ ━</span> 尾根</label>
+      <label style="display:inline-flex;padding:2px 6px 2px 0"><input type="checkbox" class="cand-kind" value="谷" checked><span style="color:#1E90FF">━ ━</span> 谷</label>
+      <label style="display:inline-flex;padding:2px 0"><input type="checkbox" class="cand-kind" value="林相の境目" checked><span style="color:#FFD400">━ ━</span> 林相の境目</label><br>
+      聞き取りの手がかりです。本当の境界かは、人が確かめます。</div>
 
     <h2>聞き取った境界</h2>
     <div id="bnd-list" class="empty">まだありません。scripts/read_sheet.py で用紙を読み取ってください。</div>
@@ -144,7 +169,7 @@ function checkbox(container, text, onToggle) {
 async function loadLayers() {
   const res = await fetch("/api/layers");
   const data = await res.json();
-  const { aerial, kozu, contours = [], boundaries = [] } = data;
+  const { aerial, kozu, contours = [], candidates = [], boundaries = [] } = data;
   if (data.statuses) statuses = data.statuses;
 
   const aerialBox = document.getElementById("aerial-list");
@@ -179,6 +204,27 @@ async function loadLayers() {
     input.checked = true;
   }
 
+  const candBox = document.getElementById("cand-list");
+  if (candidates.length) { candBox.textContent = ""; candBox.classList.remove("empty"); document.getElementById("cand-legend").style.display = ""; }
+  for (const c of candidates) {
+    const gj = await (await fetch(c.url)).json();
+    const id = `cand-${c.name}`;
+    map.addSource(id, { type: "geojson", data: gj });
+    map.addLayer({ id, type: "line", source: id, layout: { visibility: "none" }, paint: {
+      "line-color": ["match", ["get", "種類"], "尾根", "#FF8C00", "谷", "#1E90FF", "#FFD400"],
+      "line-width": 2.5, "line-dasharray": [2, 1.5] } });
+    const n = k => gj.features.filter(f => f.properties["種類"] === k).length;
+    const title = c.name.startsWith("photo-") ? `古い写真の範囲 ${c.name.slice(6)}` : c.name;
+    checkbox(candBox, `${title}（尾根 ${n("尾根")}・谷 ${n("谷")}・林相 ${n("林相の境目")}）`, on =>
+      map.setLayoutProperty(id, "visibility", on ? "visible" : "none"));
+  }
+
+  const candIds = candidates.map(c => `cand-${c.name}`);
+  document.querySelectorAll(".cand-kind").forEach(cb => cb.addEventListener("change", () => {
+    const on = [...document.querySelectorAll(".cand-kind:checked")].map(c => c.value);
+    candIds.forEach(id => map.setFilter(id, ["in", ["get", "種類"], ["literal", on]]));
+  }));
+
   const kozuBox = document.getElementById("kozu-list");
   if (kozu.length) kozuBox.textContent = "";
   for (const k of kozu) {
@@ -207,9 +253,38 @@ async function loadLayers() {
     else map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 40 });
   }
 
-  const bndBox = document.getElementById("bnd-list");
-  if (boundaries.length) bndBox.textContent = "";
+  const bndRoot = document.getElementById("bnd-list");
+  let bndBox = bndRoot;
+  if (boundaries.length) {
+    bndRoot.textContent = "";
+    bndRoot.classList.remove("empty");
+    const olds = boundaries.filter(b => !b.latest);
+    const latestBox = document.createElement("div");
+    bndRoot.append(latestBox);
+    let oldBox = null;
+    if (olds.length) {
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.id = "tidy-all";
+      btn.textContent = `古い結果・空の結果 ${olds.length} 件をまとめて片付ける`;
+      btn.title = "同じ用紙・写真のいちばん新しい結果だけを残し、ほかは data/boundaries/_archive に移します（消しません）";
+      btn.addEventListener("click", async () => {
+        if (!confirm(`古い結果・空の結果 ${olds.length} 件を片付けますか？\n（各用紙・写真のいちばん新しい結果は残ります。_archive に移すだけで、消しません）`)) return;
+        const r = await fetch("/api/boundaries/tidy", { method: "POST" });
+        if (!r.ok) { alert((await r.json()).detail); return; }
+        location.reload();
+      });
+      bndRoot.prepend(btn);
+      const det = document.createElement("details");
+      det.className = "old-results";
+      det.innerHTML = `<summary>古い結果・空の結果（${olds.length} 件、地図には出していません）</summary>`;
+      oldBox = document.createElement("div");
+      det.append(oldBox);
+      bndRoot.append(det);
+    }
+    boundaries.forEach(b => (b._box = b.latest ? latestBox : oldBox));
+  }
   for (const b of boundaries) {
+    bndBox = b._box || bndRoot;
     const gj = await (await fetch(b.url)).json();
     const bbox = bboxOfGeoJSON(gj);
     const id = `bnd-${b.name}`;
@@ -234,13 +309,42 @@ async function loadLayers() {
       const hit = labels.find(l => l.f.properties["番号"] === num);
       if (hit) openForm(b.name, hit.f, e.lngLat);
     });
-    const input = checkbox(bndBox, `${b.name}（${gj.features.length} か所）`, on => {
+    const show = on => {
       ["fill", "line"].forEach(s => map.setLayoutProperty(`${id}-${s}`, "visibility", on ? "visible" : "none"));
       labels.forEach(l => (l.el.style.display = on ? "" : "none"));
-      if (on) map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 80 });
+    };
+    const title = b.title || b.name;
+    const row = document.createElement("div");
+    row.className = "bnd-row" + (b.latest ? "" : " old");
+    bndBox.append(row);
+    const input = checkbox(row, "", on => {
+      show(on);
+      if (on && gj.features.length) map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 80 });
     });
-    input.checked = true;
-    map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 80 });
+    const lab = input.closest("label");
+    const note = !gj.features.length ? "境界なし" : b.latest ? `${gj.features.length} か所` : `${gj.features.length} か所・古い結果`;
+    const txt = document.createElement("span");
+    txt.textContent = title;
+    const sm = document.createElement("small");
+    sm.textContent = `${b.when || ""}　${note}`;
+    txt.append(sm);
+    lab.append(txt);
+    const tidy = document.createElement("button");
+    tidy.type = "button"; tidy.className = "tidy"; tidy.textContent = "片付ける";
+    tidy.title = "data/boundaries/_archive に移します（消しません）";
+    tidy.addEventListener("click", async () => {
+      if (!confirm(`「${title}」を片付けますか？\n（data/boundaries/_archive に移すだけで、消しません）`)) return;
+      const r = await fetch(`/api/boundaries/${encodeURIComponent(b.name)}/archive`, { method: "POST" });
+      if (!r.ok) { alert((await r.json()).detail); return; }
+      show(false); labels.forEach(l => l.marker.remove());
+      row.remove();
+      document.getElementById("bnd-panel").innerHTML = "";
+    });
+    row.append(tidy);
+    // 地図に出すのは、各用紙・写真のいちばん新しい結果だけ
+    input.checked = !!b.latest;
+    show(input.checked);
+    if (b.latest && gj.features.length) map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 80 });
   }
 }
 
@@ -271,6 +375,7 @@ function renderLabel(el, p) {
     el.innerHTML = memos.length
       ? memos.map(m => `<img src="/data/boundaries/${encodeURIComponent(m)}" alt="手書きの書き込み">`).join("") + `<span class="bnd-hint">クリックして入力</span>`
       : `<span class="bnd-hint">境界 ${p["番号"]}：クリックして入力</span>`;
+    el.innerHTML += `<span class="bnd-mini">${esc(p["番号"])}</span>`;
   }
 }
 
@@ -343,7 +448,7 @@ function openForm(fileName, f, lngLat) {
   panel.innerHTML = `
     <form class="bnd-form">
       <div class="head"><b>境界 ${esc(p["番号"])}</b>　約 ${Number(p["面積_m2"]).toLocaleString()} m²<button type="button" class="close" aria-label="閉じる">×</button></div>
-      ${memos ? `<div class="sub">手書きの書き込み</div>${memos}` : ""}
+      ${memos ? `<div class="sub">手書きの書き込み</div>${memos}<div><button type="button" class="chip read-memo" title="PCの中だけで読みます（外には送りません）">書き込みを読み取る</button> <span class="ocr-msg sub"></span></div>` : ""}
       <label>お名前<input name="owner" value="${esc(p["所有者"])}" autocomplete="off"></label>
       <label>地番（複数のときは「、」で区切る）<input name="chiban" value="${esc(p["地番"])}" autocomplete="off"></label>
       <div class="cands"></div>
@@ -371,6 +476,22 @@ function openForm(fileName, f, lngLat) {
   } else if (!kozuFeatures.length) {
     box.innerHTML = `<div class="sub">公図を読み込むと、重なる筆の地番が候補に出ます</div>`;
   }
+  const readBtn = form.querySelector(".read-memo");
+  if (readBtn) readBtn.addEventListener("click", async () => {
+    const om = form.querySelector(".ocr-msg");
+    readBtn.disabled = true; om.textContent = "読んでいます…";
+    try {
+      const r = await fetch(`/api/boundaries/${encodeURIComponent(fileName)}/${p["番号"]}/ocr`, { method: "POST" });
+      const b = await r.json();
+      if (!r.ok) throw new Error(b.detail);
+      const put = (inp, v) => { if (v && !inp.value.trim()) { inp.value = v; inp.style.background = "#FFF6C8"; } };
+      put(form.owner, b.owner); put(form.chiban, b.chiban);
+      om.textContent = b.raw ? `読み取り：「${b.raw}」　黄色の欄を確かめてから保存してください` : "読めませんでした。手で入れてください";
+    } catch (err) { om.textContent = err.message; }
+    readBtn.disabled = false;
+  });
+  form.owner.addEventListener("input", () => (form.owner.style.background = ""));
+  form.chiban.addEventListener("input", () => (form.chiban.style.background = ""));
   form.owner.focus();
   form.addEventListener("submit", async ev => {
     ev.preventDefault();
@@ -389,6 +510,15 @@ function openForm(fileName, f, lngLat) {
     setTimeout(close, 900);
   });
 }
+
+// 地図の拡大率に合わせて、札の大きさを変える（15未満は小さく、13未満は隠す）
+function updateLabelSize() {
+  const z = map.getZoom(), el = map.getContainer();
+  el.classList.toggle("z-mid", z >= 13 && z < 15);
+  el.classList.toggle("z-far", z < 13);
+}
+map.on("zoomend", updateLabelSize);
+map.once("style.load", updateLabelSize);
 
 // 背景タイルの読み込みを待たず、スタイルの準備ができた時点で重ねる
 map.once("style.load", () => loadLayers().catch(err => {

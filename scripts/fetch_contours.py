@@ -4,9 +4,11 @@
     python scripts/fetch_contours.py --bbox 140.652607,36.689789,140.695467,36.702151 --name sample
     python scripts/fetch_contours.py --bbox ... --name sample --interval 2 --index 10   # 2m間隔、10mごとに太線
 
-標高データ:
-    まず 5mメッシュ（航空レーザ測量など。dem5a → dem5b → dem5c の順）を使い、
-    無い場所は 10mメッシュ（dem_png）で補う。
+標高データ（--dem で選ぶ）:
+    auto（標準） 範囲の全部に 5mメッシュがあれば 5m、1か所でも欠けていれば全部 10m。
+                 5mと10mが混ざると、つなぎ目で等高線が段になるため。
+    5m           5mメッシュ（dem5a → dem5b → dem5c の順）を使い、無い所だけ 10m で補う（混ざる）。
+    10m          全部 10mメッシュ（dem_png）。
 出力:
     data/contours/<name>.geojson   等高線（属性: 標高, 種類=主曲線/計曲線）
 出典: 国土地理院（標高タイル）
@@ -70,10 +72,10 @@ class Fetcher:
             self.cache[key] = decode(r.content) if r.status_code == 200 else None
         return self.cache[key]
 
-    def tile15(self, x: int, y: int) -> np.ndarray:
+    def tile15(self, x: int, y: int, use_fine: bool = True) -> np.ndarray:
         """ズーム15のタイル1枚分の標高。5mが無ければ10mを拡大して使う。"""
         out = np.full((TILE, TILE), np.nan)
-        for layer in FINE:
+        for layer in (FINE if use_fine else []):
             h = self.get(layer, 15, x, y)
             if h is not None:
                 hole = np.isnan(out)
@@ -91,6 +93,78 @@ class Fetcher:
         return out
 
 
+def load_dem(bbox: tuple[float, float, float, float], dem: str = "auto", log=print) -> dict:
+    """範囲の標高をズーム15の格子（1マス 約4m）で取ってくる。境界の候補（尾根・谷）でも使う。"""
+    w, s, e, n = bbox
+    z = 15
+    px0, py0 = lonlat_to_px(w, n, z)
+    px1, py1 = lonlat_to_px(e, s, z)
+    tx0, ty0, tx1, ty1 = int(px0 // TILE), int(py0 // TILE), int(px1 // TILE), int(py1 // TILE)
+    count = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
+    log(f"標高タイル {count} 枚（ズーム15）を取得します")
+    if count > MAX_TILES:
+        raise ValueError("範囲が広すぎます。狭めてください。")
+
+    f = Fetcher()
+
+    def build(use_fine: bool) -> np.ndarray:
+        f.used.clear()
+        g = np.full(((ty1 - ty0 + 1) * TILE, (tx1 - tx0 + 1) * TILE), np.nan)
+        for ty in range(ty0, ty1 + 1):
+            for tx in range(tx0, tx1 + 1):
+                g[(ty - ty0) * TILE:(ty - ty0 + 1) * TILE, (tx - tx0) * TILE:(tx - tx0 + 1) * TILE] = f.tile15(tx, ty, use_fine)
+        return g
+
+    grid = build(dem != "10m")
+    if dem == "auto" and COARSE in f.used:
+        log("5mメッシュが無い所があるため、つなぎ目が出ないよう全部 10m で作り直します")
+        grid = build(False)
+    if np.isnan(grid).all():
+        raise ValueError("この範囲の標高データが取得できませんでした。")
+    return {"grid": grid, "z": z, "x0": tx0 * TILE, "y0": ty0 * TILE, "used": dict(f.used)}
+
+
+def make_contours(bbox, name: str, interval: float = 5.0, index: float = 25.0, smooth: float = 1.2,
+                  dem: str = "auto", out: str | Path = "data/contours", log=print) -> dict:
+    """等高線を作って data/contours/<name>.geojson に保存する。画面のボタンからも呼ばれる。"""
+    d = load_dem(bbox, dem, log)
+    grid, z, x0, y0 = d["grid"], d["z"], d["x0"], d["y0"]
+
+    # 欠けた所を周りの平均で埋め、少しならす
+    valid = ~np.isnan(grid)
+    filled = np.where(valid, grid, np.nanmean(grid))
+    sm = gaussian_filter(filled, smooth)
+    lo, hi = float(np.nanmin(grid)), float(np.nanmax(grid))
+    levels = np.arange(math.ceil(lo / interval) * interval, hi, interval)
+
+    features = []
+    for lv in levels:
+        kind = "計曲線" if abs(lv / index - round(lv / index)) < 1e-6 else "主曲線"
+        for line in measure.find_contours(sm, lv, mask=valid):
+            if len(line) < 4:
+                continue
+            coords = []
+            for r, c in line[:: 2 if len(line) > 40 else 1]:
+                lon, lat = px_to_lonlat(x0 + c + 0.5, y0 + r + 0.5, z)
+                coords.append([round(lon, 7), round(lat, 7)])
+            features.append({"type": "Feature", "properties": {"標高": round(float(lv), 1), "種類": kind},
+                             "geometry": {"type": "LineString", "coordinates": coords}})
+
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    path = out / f"{name}.geojson"
+    fc = {"type": "FeatureCollection", "name": name, "attribution": "国土地理院（標高タイル）",
+          "bbox": list(bbox), "interval_m": interval, "index_m": index, "features": features}
+    path.write_text(json.dumps(fc, ensure_ascii=False), encoding="utf-8")
+    used = "、".join(f"{k} {v}枚" for k, v in d["used"].items())
+    log(f"標高 {lo:.0f}〜{hi:.0f} m、等高線 {len(features)} 本（{interval:g}m間隔、{index:g}mごとに太線）")
+    log(f"使った標高データ: {used}")
+    log(f"保存しました: {path}")
+    return {"name": name, "path": str(path), "count": len(features), "min_m": round(lo), "max_m": round(hi),
+            "dem": "5m" if any(k in d["used"] for k in FINE) and COARSE not in d["used"] else
+                   "10m" if COARSE in d["used"] and not any(k in d["used"] for k in FINE) else "5m+10m"}
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bbox", required=True, help="西経度,南緯度,東経度,北緯度")
@@ -98,59 +172,16 @@ def main() -> int:
     ap.add_argument("--interval", type=float, default=5.0, help="主曲線の間隔（m）")
     ap.add_argument("--index", type=float, default=25.0, help="計曲線（太い線）の間隔（m）")
     ap.add_argument("--smooth", type=float, default=1.2, help="ならし具合（大きいほど線がなめらか）")
+    ap.add_argument("--dem", choices=["auto", "5m", "10m"], default="auto",
+                    help="標高データ: auto=全部5mがあれば5m、無ければ全部10m（標準） / 5m=5mと10mを混ぜる / 10m")
     ap.add_argument("--out", default="data/contours")
     args = ap.parse_args()
-
-    w, s, e, n = (float(v) for v in args.bbox.split(","))
-    z = 15
-    px0, py0 = lonlat_to_px(w, n, z)
-    px1, py1 = lonlat_to_px(e, s, z)
-    tx0, ty0, tx1, ty1 = int(px0 // TILE), int(py0 // TILE), int(px1 // TILE), int(py1 // TILE)
-    count = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
-    print(f"標高タイル {count} 枚（ズーム15）を取得します")
-    if count > MAX_TILES:
-        print("範囲が広すぎます。狭めてください。", file=sys.stderr)
+    bbox = tuple(float(v) for v in args.bbox.split(","))
+    try:
+        make_contours(bbox, args.name, args.interval, args.index, args.smooth, args.dem, args.out)
+    except ValueError as e:
+        print(e, file=sys.stderr)
         return 1
-
-    f = Fetcher()
-    grid = np.full(((ty1 - ty0 + 1) * TILE, (tx1 - tx0 + 1) * TILE), np.nan)
-    for ty in range(ty0, ty1 + 1):
-        for tx in range(tx0, tx1 + 1):
-            grid[(ty - ty0) * TILE:(ty - ty0 + 1) * TILE, (tx - tx0) * TILE:(tx - tx0 + 1) * TILE] = f.tile15(tx, ty)
-    if np.isnan(grid).all():
-        print("この範囲の標高データが取得できませんでした。", file=sys.stderr)
-        return 1
-
-    # 欠けた所を周りの平均で埋め、少しならす
-    valid = ~np.isnan(grid)
-    filled = np.where(valid, grid, np.nanmean(grid))
-    smooth = gaussian_filter(filled, args.smooth)
-    lo, hi = float(np.nanmin(grid)), float(np.nanmax(grid))
-    levels = np.arange(math.ceil(lo / args.interval) * args.interval, hi, args.interval)
-
-    features = []
-    for lv in levels:
-        kind = "計曲線" if abs(lv / args.index - round(lv / args.index)) < 1e-6 else "主曲線"
-        for line in measure.find_contours(smooth, lv, mask=valid):
-            if len(line) < 4:
-                continue
-            coords = []
-            for r, c in line[:: 2 if len(line) > 40 else 1]:
-                lon, lat = px_to_lonlat(tx0 * TILE + c + 0.5, ty0 * TILE + r + 0.5, z)
-                coords.append([round(lon, 7), round(lat, 7)])
-            features.append({"type": "Feature", "properties": {"標高": round(float(lv), 1), "種類": kind},
-                             "geometry": {"type": "LineString", "coordinates": coords}})
-
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    path = out / f"{args.name}.geojson"
-    fc = {"type": "FeatureCollection", "name": args.name, "attribution": "国土地理院（標高タイル）",
-          "interval_m": args.interval, "index_m": args.index, "features": features}
-    path.write_text(json.dumps(fc, ensure_ascii=False), encoding="utf-8")
-    used = "、".join(f"{k} {v}枚" for k, v in f.used.items())
-    print(f"標高 {lo:.0f}〜{hi:.0f} m、等高線 {len(features)} 本（{args.interval:g}m間隔、{args.index:g}mごとに太線）")
-    print(f"使った標高データ: {used}")
-    print(f"保存しました: {path}")
     return 0
 
 
