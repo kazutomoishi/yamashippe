@@ -1,0 +1,402 @@
+"""昔の航空写真（位置の印のない写真）を取り込む処理。
+
+写真の上に、位置の分かる場所へ青いペンで「●」を描き、その横に緯度・経度を書いてもらう。
+境界は赤いペンで描いてもらう。
+
+  1. 取り込み     save_upload()   写真（JPEG/PNG/PDF）を data/oldphotos/<ID>/ に保存
+  2. 基準点を探す detect_refs()   青い「●」と、その近くの青い書き込み（緯度・経度）を見つける
+  3. 位置合わせ   georeference()  基準点の画像上の位置と緯度経度から、写真→地図の変換を求める
+  4. 線の取り出し extract()       赤い線を取り出し、緯度経度の多角形にして data/boundaries/ に保存
+
+用紙（make_sheet.py / read_sheet.py）の流れとは別に動く。
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import re
+import unicodedata
+import uuid
+from datetime import datetime
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+PHOTOS = ROOT / "data" / "oldphotos"
+BOUNDARIES = ROOT / "data" / "boundaries"
+SAFE_ID = re.compile(r"^[a-f0-9]{12}$")
+MAX_SIDE = 6000
+R_EARTH = 6378137.0
+
+
+# ---------- 座標 ----------
+def lonlat_to_merc(lon: float, lat: float) -> tuple[float, float]:
+    x = math.radians(lon) * R_EARTH
+    y = math.log(math.tan(math.pi / 4 + math.radians(lat) / 2)) * R_EARTH
+    return x, y
+
+
+def merc_to_lonlat(x: float, y: float) -> tuple[float, float]:
+    return math.degrees(x / R_EARTH), math.degrees(2 * math.atan(math.exp(y / R_EARTH)) - math.pi / 2)
+
+
+def parse_coord(text: str, kind: str) -> float:
+    """手書きを打ち込んだ緯度・経度の文字を数値にする。10進（36.6960）と度分秒（36°41′45.6″）に対応。"""
+    t = unicodedata.normalize("NFKC", str(text)).strip()
+    t = t.replace("度", "°").replace("分", "'").replace("秒", '"').replace("′", "'").replace("″", '"')
+    t = re.sub(r"^[NnEe北東]\s*", "", t)
+    nums = [float(v) for v in re.findall(r"\d+(?:\.\d+)?", t)]
+    if not nums:
+        raise ValueError(f"{kind}が読めません: {text!r}")
+    if len(nums) == 1:
+        v = nums[0]
+    else:  # 度 分 秒
+        v = nums[0] + nums[1] / 60 + (nums[2] / 3600 if len(nums) > 2 else 0)
+    lo, hi = (20, 46) if kind == "緯度" else (122, 154)
+    if not lo <= v <= hi:
+        raise ValueError(f"{kind} {v} は日本の範囲（{lo}〜{hi}）の外です")
+    return v
+
+
+# ---------- 保存と読み込み ----------
+def photo_dir(pid: str) -> Path:
+    if not SAFE_ID.match(pid):
+        raise ValueError("写真IDが正しくありません")
+    d = PHOTOS / pid
+    if not d.exists():
+        raise FileNotFoundError("写真が見つかりません")
+    return d
+
+
+def load_meta(pid: str) -> dict:
+    return json.loads((photo_dir(pid) / "meta.json").read_text(encoding="utf-8"))
+
+
+def save_meta(pid: str, meta: dict) -> None:
+    (photo_dir(pid) / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def load_original(pid: str) -> np.ndarray:
+    data = np.fromfile(str(photo_dir(pid) / "original.png"), dtype=np.uint8)
+    return cv2.imdecode(data, cv2.IMREAD_COLOR)
+
+
+def save_upload(data: bytes, filename: str) -> dict:
+    if filename.lower().endswith(".pdf"):
+        import pypdfium2 as pdfium
+
+        pil = pdfium.PdfDocument(data)[0].render(scale=300 / 72).to_pil().convert("RGB")
+        img = cv2.cvtColor(np.array(pil), cv2.COLOR_RGB2BGR)
+    else:
+        img = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if img is None:
+        raise ValueError("画像として読み込めませんでした（JPEG・PNG・PDFに対応）")
+    h, w = img.shape[:2]
+    if max(h, w) > MAX_SIDE:
+        f = MAX_SIDE / max(h, w)
+        img = cv2.resize(img, (round(w * f), round(h * f)), interpolation=cv2.INTER_AREA)
+    pid = uuid.uuid4().hex[:12]
+    d = PHOTOS / pid
+    d.mkdir(parents=True, exist_ok=True)
+    cv2.imencode(".png", img)[1].tofile(str(d / "original.png"))
+    meta = {
+        "id": pid, "name": Path(filename).name[:80], "created": datetime.now().isoformat(timespec="seconds"),
+        "width": img.shape[1], "height": img.shape[0], "image": f"/data/oldphotos/{pid}/original.png",
+        "refs": [], "georef": None,
+    }
+    save_meta(pid, meta)
+    return meta
+
+
+def list_photos() -> list[dict]:
+    if not PHOTOS.exists():
+        return []
+    out = []
+    for m in sorted(PHOTOS.glob("*/meta.json")):
+        meta = json.loads(m.read_text(encoding="utf-8"))
+        out.append({k: meta.get(k) for k in ("id", "name", "created", "width", "height", "image")})
+    return out
+
+
+# ---------- 色でペンの線を取り出す ----------
+def blue_mask(bgr: np.ndarray) -> np.ndarray:
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    h, s, v = cv2.split(hsv)
+    m = ((h >= 95) & (h <= 135) & (s >= 90) & (v >= 50)).astype(np.uint8) * 255
+    return cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+
+
+def pen_mask(bgr: np.ndarray, pen_rgb: list[int] | None) -> np.ndarray:
+    """境界のペン。色の指定がなければ赤〜オレンジ〜ピンク。指定があれば、その色に近いものだけ。"""
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    h, s, v = cv2.split(hsv)
+    if pen_rgb:
+        ph, ps, pv = cv2.cvtColor(np.uint8([[pen_rgb[::-1]]]), cv2.COLOR_BGR2HSV)[0, 0].astype(int)
+        dh = np.minimum(np.abs(h.astype(int) - ph), 180 - np.abs(h.astype(int) - ph))
+        m = (dh <= 10) & (s >= max(60, ps - 70)) & (v >= max(40, pv - 90))
+    else:
+        m = ((h <= 30) | (h >= 145)) & (s >= 120) & (v >= 90)
+    m = m.astype(np.uint8) * 255
+    return cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+
+
+# ---------- 2. 基準点を探す ----------
+def detect_refs(pid: str) -> list[dict]:
+    img = load_original(pid)
+    h, w = img.shape[:2]
+    side = max(h, w)
+    mask = blue_mask(img)
+    cs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    dots, others = [], np.zeros_like(mask)
+    for c in cs:
+        a = cv2.contourArea(c)
+        x, y, bw, bh = cv2.boundingRect(c)
+        d = max(bw, bh)
+        per = cv2.arcLength(c, True) or 1
+        circ = 4 * math.pi * a / per**2
+        hull = cv2.contourArea(cv2.convexHull(c)) or 1
+        inside = cv2.drawContours(np.zeros_like(mask), [c], -1, 255, -1)
+        fill = cv2.countNonZero(mask & inside) / max(1.0, cv2.countNonZero(inside))  # 「0」「6」のような穴のある字は除く
+        if (0.006 * side <= d <= 0.04 * side and circ > 0.6 and a / hull > 0.88
+                and 0.6 < bw / max(bh, 1) < 1.6 and fill > 0.93):
+            mm = cv2.moments(c)
+            dots.append((mm["m10"] / mm["m00"], mm["m01"] / mm["m00"], d))
+        else:
+            cv2.drawContours(others, [c], -1, 255, -1)
+
+    # 同じ人が描いた「●」は大きさがそろう。数字の一部のような小さいものは除く
+    if dots:
+        biggest = max(t[2] for t in dots)
+        dots = [t for t in dots if t[2] >= 0.7 * biggest]
+    # 字の並びの中にあるもの（すぐ隣に別の青い線があるもの）は除く
+    if dots:
+        dist = cv2.distanceTransform(cv2.bitwise_not(others), cv2.DIST_L2, 3)
+        keep = []
+        for cx, cy, dd in dots:
+            x0, x1 = int(max(0, cx - dd)), int(min(w, cx + dd + 1))
+            y0, y1 = int(max(0, cy - dd)), int(min(h, cy + dd + 1))
+            ring = dist[y0:y1, x0:x1]
+            yy, xx = np.mgrid[y0:y1, x0:x1]
+            near = (np.hypot(xx - cx, yy - cy) <= dd * 0.5 + 1)
+            gap = float(ring[near].min()) if near.any() else 0
+            if gap >= 0.12 * dd:
+                keep.append((cx, cy, dd))
+        dots = keep
+
+    # 書き込み（数字）は、近い青い線をまとめて1つのかたまりにする
+    k = max(3, int(0.012 * side))
+    groups = cv2.dilate(others, cv2.getStructuringElement(cv2.MORPH_RECT, (k * 2, k)))
+    gcs, _ = cv2.findContours(groups, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    boxes = [cv2.boundingRect(c) for c in gcs if cv2.contourArea(c) > (0.01 * side) ** 2]
+
+    d = photo_dir(pid)
+    for old in d.glob("ref_*.png"):
+        old.unlink()
+    refs = []
+    for n, (cx, cy, dd) in enumerate(sorted(dots, key=lambda t: (t[1], t[0])), 1):
+        crop_name = None
+        if boxes:
+            def dist(b):
+                bx, by, bw, bh = b
+                return math.hypot(max(bx - cx, 0, cx - (bx + bw)), max(by - cy, 0, cy - (by + bh)))
+            b = min(boxes, key=dist)
+            if dist(b) < 0.12 * side:
+                bx, by, bw, bh = b
+                pad = k
+                x0, y0 = max(0, bx - pad), max(0, by - pad)
+                crop = img[y0:by + bh + pad, x0:bx + bw + pad]
+                crop_name = f"ref_{n}.png"
+                cv2.imencode(".png", crop)[1].tofile(str(d / crop_name))
+        refs.append({"n": n, "x": round(cx, 1), "y": round(cy, 1), "lat": "", "lon": "",
+                     "crop": f"/data/oldphotos/{pid}/{crop_name}" if crop_name else None, "auto": True})
+    meta = load_meta(pid)
+    meta["refs"] = refs
+    save_meta(pid, meta)
+    return refs
+
+
+# ---------- 3. 位置合わせ ----------
+def fit_transform(img_pts: np.ndarray, merc_pts: np.ndarray, method: str) -> tuple[np.ndarray, str]:
+    n = len(img_pts)
+    if n < 3:
+        raise ValueError("基準点が3つ以上必要です")
+    if method == "auto":
+        method = "projective" if n >= 5 else "affine"
+    if method == "projective":
+        if n < 4:
+            raise ValueError("射影変換には基準点が4つ以上必要です")
+        H, _ = cv2.findHomography(img_pts, merc_pts, 0)
+        if H is None:
+            raise ValueError("位置合わせを計算できませんでした（点が一直線に並んでいないか確かめてください）")
+        return H, method
+    A = np.hstack([img_pts, np.ones((n, 1))])
+    sol, *_ = np.linalg.lstsq(A, merc_pts, rcond=None)
+    if np.linalg.matrix_rank(A) < 3:
+        raise ValueError("基準点が一直線に並んでいます。離れた場所に点を足してください")
+    H = np.vstack([sol.T, [0, 0, 1]])
+    return H, "affine"
+
+
+def apply_h(H: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    p = np.hstack([pts, np.ones((len(pts), 1))]) @ H.T
+    return p[:, :2] / p[:, 2:3]
+
+
+def georeference(pid: str, refs: list[dict], method: str = "auto") -> dict:
+    meta = load_meta(pid)
+    used, img_pts, merc_pts = [], [], []
+    for r in refs:
+        if str(r.get("lat", "")).strip() == "" or str(r.get("lon", "")).strip() == "":
+            continue
+        lat, lon = parse_coord(r["lat"], "緯度"), parse_coord(r["lon"], "経度")
+        img_pts.append([float(r["x"]), float(r["y"])])
+        merc_pts.append(lonlat_to_merc(lon, lat))
+        used.append({**r, "lat": f"{lat:.6f}", "lon": f"{lon:.6f}"})
+    img_pts, merc_pts = np.float64(img_pts), np.float64(merc_pts)
+    H, method = fit_transform(img_pts, merc_pts, method)
+
+    lat0 = merc_to_lonlat(*merc_pts.mean(axis=0))[1]
+    k = math.cos(math.radians(lat0))  # メルカトルのmを、地上のmに直す係数
+    res = np.linalg.norm(apply_h(H, img_pts) - merc_pts, axis=1) * k
+    for u, e in zip(used, res):
+        u["residual_m"] = round(float(e), 1)
+    rms = float(np.sqrt(np.mean(res**2))) if len(res) else 0.0
+    exact = (method == "affine" and len(res) == 3) or (method == "projective" and len(res) == 4)
+    if exact:
+        note = ("今の点数では、計算がちょうど点を通るため、ずれで打ち間違いを確かめられません。"
+                "地図に重ねた写真の道や川が合っているかを目で確かめるか、基準点を足してください。")
+    elif rms > 10:
+        note = "平均のずれが大きめです。ずれの大きい点から、数字の打ち間違いや●の位置を見直してください。"
+        worst = max(used, key=lambda u: u["residual_m"])
+        worst["suspect"] = True
+    else:
+        note = ""
+
+    # 確認用：写真を地図の向きに並べ直した画像
+    img = load_original(pid)
+    h, w = img.shape[:2]
+    corners = apply_h(H, np.float64([[0, 0], [w, 0], [w, h], [0, h]]))
+    (x0, y0), (x1, y1) = corners.min(axis=0), corners.max(axis=0)
+    gsd = math.dist(corners[0], corners[1]) / w  # 写真1ピクセルあたりのメルカトルm
+    scale = max(gsd, (x1 - x0) / 4096, (y1 - y0) / 4096)
+    ow, oh = int((x1 - x0) / scale) + 1, int((y1 - y0) / scale) + 1
+    to_out = np.float64([[1 / scale, 0, -x0 / scale], [0, -1 / scale, y1 / scale], [0, 0, 1]])
+    rgba = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA)
+    warped = cv2.warpPerspective(rgba, to_out @ H, (ow, oh), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+    d = photo_dir(pid)
+    cv2.imencode(".png", warped)[1].tofile(str(d / "aligned.png"))
+    w_, n_ = merc_to_lonlat(x0, y1)
+    e_, s_ = merc_to_lonlat(x1, y0)
+
+    meta["refs"] = refs
+    meta["georef"] = {
+        "method": method, "matrix": H.tolist(), "rms_m": round(rms, 1), "points": used,
+        "preview": {"url": f"/data/oldphotos/{pid}/aligned.png?v={int(datetime.now().timestamp())}",
+                    "coordinates": [[w_, n_], [e_, n_], [e_, s_], [w_, s_]]},
+        "ground_m_per_px": round(gsd * k, 2),
+    }
+    save_meta(pid, meta)
+    return {**meta["georef"], "note": note}
+
+
+# ---------- 4. 赤い線を取り出す ----------
+def extract(pid: str, pen_rgb: list[int] | None = None) -> dict:
+    meta = load_meta(pid)
+    if not meta.get("georef"):
+        raise ValueError("先に位置合わせをしてください")
+    H = np.float64(meta["georef"]["matrix"])
+    img = load_original(pid)
+    side = max(img.shape[:2])
+    mask = pen_mask(img, pen_rgb)
+    # 基準点の青は除く（紫っぽいペンが混ざらないように）
+    mask[blue_mask(img) > 0] = 0
+
+    gap = max(3, int(0.006 * side))
+    closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (gap, gap)))
+    cs, hier = cv2.findContours(closed, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    min_hole = (0.025 * side) ** 2
+    polys, used = [], np.zeros_like(mask)
+    if hier is not None:
+        for i, (_n, _p, child, parent) in enumerate(hier[0]):
+            if parent != -1 or child == -1:
+                continue
+            holes, j = [], child
+            while j != -1:
+                holes.append(j)
+                j = hier[0][j][0]
+            hole = max(holes, key=lambda j: cv2.contourArea(cs[j]))
+            if cv2.contourArea(cs[hole]) < min_hole:
+                continue
+            # 写真の縁取りの線（印刷やスキャンの枠）は境界ではないので除く
+            hx, hy, hw, hh = cv2.boundingRect(cs[hole])
+            ih, iw = mask.shape
+            edge = 0.03 * side
+            near_edges = sum([hx < edge, hy < edge, hx + hw > iw - edge, hy + hh > ih - edge])
+            if near_edges >= 3 or hw * hh > 0.6 * iw * ih:
+                continue
+            outer = cv2.drawContours(np.zeros_like(mask), cs, i, 255, -1)
+            line_w = cv2.countNonZero(mask & outer) / max(1.0, cv2.arcLength(cs[hole], True))
+            r = max(1, int(round(line_w / 2)))
+            filled = cv2.dilate(cv2.drawContours(np.zeros_like(mask), cs, hole, 255, -1),
+                                cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1)))
+            fcs, _ = cv2.findContours(filled, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+            poly = cv2.approxPolyDP(max(fcs, key=cv2.contourArea), 0.0015 * side, True).reshape(-1, 2)
+            used |= outer
+            b, g, rr = cv2.mean(img, mask=mask & outer)[:3]
+            polys.append((poly, "#%02x%02x%02x" % (int(rr), int(g), int(b))))
+
+    # 線以外の赤い書き込み（名前・地番）
+    used = cv2.dilate(used, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (gap * 2, gap * 2)))
+    rest = mask & cv2.bitwise_not(used)
+    kk = max(3, int(0.012 * side))
+    grp = cv2.dilate(rest, cv2.getStructuringElement(cv2.MORPH_RECT, (kk * 2, kk)))
+    gcs, _ = cv2.findContours(grp, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    memos = []
+    for c in gcs:
+        x, y, w, h = cv2.boundingRect(c)
+        if w > 0.012 * side and h > 0.008 * side and cv2.countNonZero(rest[y:y + h, x:x + w]) > (0.004 * side) ** 2:
+            memos.append((x, y, w, h))
+
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    stem = f"photo-{pid}_{stamp}"
+    BOUNDARIES.mkdir(parents=True, exist_ok=True)
+    features = []
+    for n, (poly, color) in enumerate(polys, 1):
+        merc = apply_h(H, poly.astype(np.float64))
+        lat_c = merc_to_lonlat(*merc.mean(axis=0))[1]
+        x, y = merc[:, 0], merc[:, 1]
+        area = abs(0.5 * np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)) * math.cos(math.radians(lat_c)) ** 2
+        ring = [[round(v, 7) for v in merc_to_lonlat(px, py)] for px, py in merc]
+        ring.append(ring[0])
+        features.append({"type": "Feature", "properties": {
+            "番号": n, "用紙ID": f"写真 {meta['name']}", "写真ID": pid, "ペンの色": color, "面積_m2": round(float(area)),
+            "状態": "聞き取り中", "メモ画像": [], "_c": tuple(poly.mean(axis=0))},
+            "geometry": {"type": "Polygon", "coordinates": [ring]}})
+    for m, (x, y, w, h) in enumerate(memos, 1):
+        pad = kk
+        crop = img[max(0, y - pad):y + h + pad, max(0, x - pad):x + w + pad]
+        name = f"{stem}_memo_{m}.png"
+        cv2.imencode(".png", crop)[1].tofile(str(BOUNDARIES / name))
+        if features:
+            near = min(features, key=lambda f: math.dist(f["properties"]["_c"], (x + w / 2, y + h / 2)))
+            near["properties"]["メモ画像"].append(name)
+    for f in features:
+        f["properties"].pop("_c")
+    fc = {"type": "FeatureCollection", "name": stem, "photo_id": pid, "rms_m": meta["georef"]["rms_m"], "features": features}
+    (BOUNDARIES / f"{stem}.geojson").write_text(json.dumps(fc, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    # 確認用（写真の上に、取り出した線）
+    check = img.copy()
+    for n, (poly, _c) in enumerate(polys, 1):
+        cv2.polylines(check, [poly.astype(np.int32)], True, (255, 0, 0), max(2, side // 600))
+    for r in meta.get("refs", []):
+        cv2.circle(check, (int(r["x"]), int(r["y"])), max(6, side // 200), (0, 200, 0), max(2, side // 600))
+    cv2.imencode(".png", check)[1].tofile(str(photo_dir(pid) / "check.png"))
+
+    return {"name": stem, "count": len(features), "memos": len(memos),
+            "areas_m2": [f["properties"]["面積_m2"] for f in features],
+            "check": f"/data/oldphotos/{pid}/check.png?v={stamp}",
+            "polygons_px": [p.tolist() for p, _ in polys]}

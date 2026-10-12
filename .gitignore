@@ -7,5 +7,7 @@ data/raw/
 data/sheets/
 data/scans/ 
 data/boundaries/
+data/contours/
+data/oldphotos/
 !data/aerial/.gitkeep
 !data/kozu/.gitkeep

@@ -18,19 +18,31 @@
   label { display:flex; gap:8px; align-items:center; font-size:14px; padding:6px 0; cursor:pointer; }
   input[type=range] { width:100%; }
   .empty { font-size:13px; color:#C9D6C8; line-height:1.6; }
-  #map { flex:1; }
+  #map { flex:1; background:#FFFFFF; }
   #status { position:absolute; right:12px; bottom:36px; background:rgba(16,38,27,.85); color:var(--paper); font-size:12px; padding:6px 10px; border-radius:6px; }
   .bnd-label { display:flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; }
-  .bnd-label img { max-width:140px; max-height:48px; background:#fff; border:2px solid #FF3D7A; border-radius:4px; }
+  .bnd-label img { max-width:120px; max-height:36px; background:#fff; border:2px solid #FF3D7A; border-radius:4px; }
   .bnd-text { background:#FF3D7A; color:#fff; font-weight:700; font-size:14px; padding:3px 8px; border-radius:4px; white-space:nowrap; box-shadow:0 1px 3px rgba(0,0,0,.4); }
   .bnd-status, .bnd-hint { background:rgba(16,38,27,.85); color:#F3F0E6; font-size:11px; padding:1px 6px; border-radius:3px; white-space:nowrap; }
   .s-同意済み { background:#2F6B45; } .s-確認済み { background:#1F5F8B; }
-  .bnd-form { font-size:12px; display:flex; flex-direction:column; gap:6px; min-width:220px; }
-  .bnd-form .sub { color:#4B574E; margin-top:4px; }
-  .bnd-form label { display:flex; flex-direction:column; gap:2px; padding:0; cursor:auto; font-size:12px; color:#142218; }
-  .bnd-form input, .bnd-form select { font-size:14px; padding:6px; border:1px solid #9AA79C; border-radius:4px; }
-  .bnd-form button { margin-top:4px; padding:8px; font-size:14px; font-weight:700; color:#fff; background:#10261B; border:0; border-radius:4px; cursor:pointer; }
-  .bnd-form .msg { font-size:12px; color:#2F6B45; margin-left:6px; }
+  #bnd-panel:empty { display:none; }
+  #bnd-panel { margin-top:12px; background:#F3F0E6; color:#142218; border-radius:8px; padding:12px; }
+  .bnd-form { font-size:12px; display:flex; flex-direction:column; gap:8px; }
+  .bnd-form .head { display:flex; align-items:center; gap:6px; font-size:13px; }
+  .bnd-form .close { margin-left:auto; background:none; border:0; font-size:20px; line-height:1; cursor:pointer; color:#4B574E; padding:0 4px; }
+  .bnd-form .sub { color:#4B574E; }
+  .bnd-form .memo { max-width:100%; display:block; border:1px solid #C9C3B2; border-radius:4px; }
+  .bnd-form label { display:flex; flex-direction:column; gap:3px; padding:0; cursor:auto; font-size:12px; color:#142218; }
+  .bnd-form input, .bnd-form select { font-size:15px; padding:7px; border:1px solid #9AA79C; border-radius:4px; background:#fff; }
+  .bnd-form .save { padding:9px; font-size:15px; font-weight:700; color:#fff; background:#10261B; border:0; border-radius:4px; cursor:pointer; }
+  .bnd-form .msg { font-size:12px; color:#2F6B45; }
+  .kozu-table { font-size:12px; border-collapse:collapse; }
+  .kozu-table th { text-align:left; white-space:nowrap; padding:2px 10px 2px 0; color:#4B574E; font-weight:600; }
+  .kozu-table td { padding:2px 0; }
+  .cands { display:flex; flex-wrap:wrap; gap:4px; }
+  .cands .sub { width:100%; }
+  .bnd-form .chip { display:inline-flex; gap:4px; align-items:baseline; padding:4px 8px; font-size:13px; border:1px solid #C9A800; background:#FFF8CC; border-radius:999px; cursor:pointer; }
+  .bnd-form .chip small { color:#6B5A00; font-size:11px; }
   @media (max-width: 700px) { #app { flex-direction:column; } #panel { width:100%; max-height:40%; } }
 </style>
 </head>
@@ -39,20 +51,27 @@
   <aside id="panel">
     <h1>ヤマシルベ</h1>
     <p class="sub">試作版・ローカル確認用</p>
+    <a href="/georef" style="display:block;margin:-6px 0 12px;color:#9CC48A;font-size:13px">＋ 古い航空写真から取り込む →</a>
 
     <h2>背景</h2>
     <label><input type="radio" name="base" value="photo" checked> 最新の航空写真</label>
     <label><input type="radio" name="base" value="std"> 標準地図</label>
+    <label><input type="radio" name="base" value="pale"> 淡色地図</label>
+    <label><input type="radio" name="base" value="none"> なし（白）</label>
 
     <h2>保存した航空写真</h2>
     <div id="aerial-list" class="empty">data/aerial に画像がありません。scripts/fetch_aerial.py で取得してください。</div>
     <label style="display:block">透明度 <input id="aerial-opacity" type="range" min="0" max="1" step="0.05" value="1"></label>
+
+    <h2>等高線</h2>
+    <div id="cont-list" class="empty">data/contours にありません。scripts/fetch_contours.py で作ってください。</div>
 
     <h2>公図</h2>
     <div id="kozu-list" class="empty">data/kozu に GeoJSON がありません。</div>
 
     <h2>聞き取った境界</h2>
     <div id="bnd-list" class="empty">まだありません。scripts/read_sheet.py で用紙を読み取ってください。</div>
+    <div id="bnd-panel"></div>
   </aside>
   <div id="map"></div>
 </div>
@@ -71,10 +90,12 @@ const map = new maplibregl.Map({
     sources: {
       photo: { type: "raster", tiles: [`${GSI}/seamlessphoto/{z}/{x}/{y}.jpg`], tileSize: 256, maxzoom: 18, attribution: ATTR },
       std:   { type: "raster", tiles: [`${GSI}/std/{z}/{x}/{y}.png`], tileSize: 256, maxzoom: 18, attribution: ATTR },
+      pale:  { type: "raster", tiles: [`${GSI}/pale/{z}/{x}/{y}.png`], tileSize: 256, maxzoom: 18, attribution: ATTR },
     },
     layers: [
       { id: "photo", type: "raster", source: "photo" },
       { id: "std", type: "raster", source: "std", layout: { visibility: "none" } },
+      { id: "pale", type: "raster", source: "pale", layout: { visibility: "none" } },
     ],
   },
 });
@@ -82,13 +103,25 @@ map.addControl(new maplibregl.NavigationControl(), "top-right");
 map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
 document.querySelectorAll('input[name=base]').forEach(el => el.addEventListener("change", () => {
-  map.setLayoutProperty("photo", "visibility", el.value === "photo" ? "visible" : "none");
-  map.setLayoutProperty("std", "visibility", el.value === "std" ? "visible" : "none");
+  ["photo", "std", "pale"].forEach(b => map.setLayoutProperty(b, "visibility", el.value === b ? "visible" : "none"));
+  // 「なし（白）」のときは背景を白に。公図の線は黒にして見やすく
+  document.getElementById("map").style.background = "#FFFFFF";
+  const dark = el.value === "photo";
+  map.getStyle().layers.filter(l => l.id.startsWith("kozu-") && l.id.endsWith("-line"))
+    .forEach(l => { map.setPaintProperty(l.id, "line-color", dark ? "#FFFFFF" : "#555555"); map.setPaintProperty(l.id, "line-width", dark ? 1.5 : 1); });
+  map.getStyle().layers.filter(l => l.id.startsWith("cont-"))
+    .forEach(l => map.setPaintProperty(l.id, "line-color", dark ? "#F2C48D" : "#A0522D"));
 }));
 
+const contLayers = [];
 map.on("mousemove", e => {
-  document.getElementById("status").textContent =
-    `緯度 ${e.lngLat.lat.toFixed(6)}　経度 ${e.lngLat.lng.toFixed(6)}`;
+  let text = `緯度 ${e.lngLat.lat.toFixed(6)}　経度 ${e.lngLat.lng.toFixed(6)}`;
+  if (contLayers.length) {
+    const box = [[e.point.x - 4, e.point.y - 4], [e.point.x + 4, e.point.y + 4]];
+    const hit = map.queryRenderedFeatures(box, { layers: contLayers })[0];
+    if (hit) text += `　等高線 ${hit.properties["標高"]} m`;
+  }
+  document.getElementById("status").textContent = text;
 });
 
 function bboxOfGeoJSON(gj) {
@@ -111,7 +144,7 @@ function checkbox(container, text, onToggle) {
 async function loadLayers() {
   const res = await fetch("/api/layers");
   const data = await res.json();
-  const { aerial, kozu, boundaries = [] } = data;
+  const { aerial, kozu, contours = [], boundaries = [] } = data;
   if (data.statuses) statuses = data.statuses;
 
   const aerialBox = document.getElementById("aerial-list");
@@ -129,6 +162,23 @@ async function loadLayers() {
     aerial.forEach(a => map.setPaintProperty(`aerial-${a.name}`, "raster-opacity", Number(e.target.value)));
   });
 
+  const contBox = document.getElementById("cont-list");
+  if (contours.length) contBox.textContent = "";
+  for (const c of contours) {
+    const gj = await (await fetch(c.url)).json();
+    const id = `cont-${c.name}`;
+    map.addSource(id, { type: "geojson", data: gj });
+    map.addLayer({ id: `${id}-minor`, type: "line", source: id, filter: ["==", ["get", "種類"], "主曲線"],
+      paint: { "line-color": "#F2C48D", "line-width": 0.8, "line-opacity": 0.9 } });
+    map.addLayer({ id: `${id}-major`, type: "line", source: id, filter: ["==", ["get", "種類"], "計曲線"],
+      paint: { "line-color": "#F2C48D", "line-width": 1.8 } });
+    contLayers.push(`${id}-minor`, `${id}-major`);
+    const input = checkbox(contBox, `${c.name}（${gj.interval_m ?? "?"}m間隔）`, on => {
+      [`${id}-minor`, `${id}-major`].forEach(l => map.setLayoutProperty(l, "visibility", on ? "visible" : "none"));
+    });
+    input.checked = true;
+  }
+
   const kozuBox = document.getElementById("kozu-list");
   if (kozu.length) kozuBox.textContent = "";
   for (const k of kozu) {
@@ -142,9 +192,12 @@ async function loadLayers() {
     map.on("click", `${id}-fill`, e => {
       if (bndFillLayers.length && map.queryRenderedFeatures(e.point, { layers: bndFillLayers }).length) return;
       const props = e.features[0].properties;
-      const rows = Object.entries(props).map(([k, v]) => `<tr><th style="text-align:left;padding-right:8px">${k}</th><td>${v}</td></tr>`).join("");
-      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<table style="font-size:12px">${rows}</table>`).addTo(map);
+      const keys = ["地番", "大字名", "小字名", "座標系", "精度区分", "筆ID"];
+      const rows = keys.filter(k => props[k] && props[k] !== "null")
+        .map(k => `<tr><th>${esc(k)}</th><td>${esc(props[k])}</td></tr>`).join("");
+      showPopup(e.lngLat, `<table class="kozu-table">${rows}</table>`);
     });
+    if (!outOfJapan) kozuFeatures.push(...gj.features.filter(f => f.geometry));
     const input = checkbox(kozuBox, outOfJapan ? `${k.name}（座標なし：任意座標の可能性）` : k.name, on => {
       ["line", "fill"].forEach(s => map.setLayoutProperty(`${id}-${s}`, "visibility", on ? "visible" : "none"));
       if (on && !outOfJapan) map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 40 });
@@ -221,21 +274,103 @@ function renderLabel(el, p) {
   }
 }
 
+let currentPopup = null;
+function showPopup(lngLat, html, maxWidth = "280px") {
+  if (currentPopup) currentPopup.remove();
+  currentPopup = new maplibregl.Popup({ maxWidth }).setLngLat(lngLat).setHTML(html).addTo(map);
+  currentPopup.on("close", () => setCandidates([]));
+  return currentPopup;
+}
+
+// ---- 描いた境界に重なる公図の筆を探す ----
+const kozuFeatures = [];
+
+function inRing(x, y, ring) {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i], [xj, yj] = ring[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function polygonsOf(f) {
+  const g = f.geometry;
+  return g.type === "MultiPolygon" ? g.coordinates : [g.coordinates];
+}
+function inFeature(x, y, f) {
+  return polygonsOf(f).some(poly => inRing(x, y, poly[0]) && !poly.slice(1).some(h => inRing(x, y, h)));
+}
+function bboxOfCoords(f) {
+  let w = 180, s = 90, e = -180, n = -90;
+  polygonsOf(f).forEach(poly => poly[0].forEach(([x, y]) => { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }));
+  return [w, s, e, n];
+}
+/** 境界の中に格子状に点を置き、どの筆に何割入っているかを数える */
+function findCandidates(bf) {
+  const ring = bf.geometry.coordinates[0];
+  const [w, s, e, n] = bboxOfCoords(bf);
+  const near = kozuFeatures.filter(k => { const b = k._bbox || (k._bbox = bboxOfCoords(k)); return b[0] <= e && b[2] >= w && b[1] <= n && b[3] >= s; });
+  const N = 40, counts = new Map();
+  let total = 0;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+    const x = w + (e - w) * (i + 0.5) / N, y = s + (n - s) * (j + 0.5) / N;
+    if (!inRing(x, y, ring)) continue;
+    total++;
+    const hit = near.find(k => inFeature(x, y, k));
+    if (hit) counts.set(hit, (counts.get(hit) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([f, c]) => ({ f, share: c / Math.max(1, total) }))
+    .filter(c => c.share >= 0.03)
+    .sort((a, b) => b.share - a.share)
+    .slice(0, 8);
+}
+function setCandidates(list) {
+  const src = map.getSource("candidates");
+  const data = { type: "FeatureCollection", features: list.map(c => ({ type: "Feature", properties: {}, geometry: c.f.geometry })) };
+  if (src) src.setData(data);
+  else {
+    map.addSource("candidates", { type: "geojson", data });
+    map.addLayer({ id: "candidates-line", type: "line", source: "candidates", paint: { "line-color": "#FFD400", "line-width": 3, "line-dasharray": [2, 1] } });
+  }
+}
+
 function openForm(fileName, f, lngLat) {
   const p = f.properties;
-  const memos = memoList(p).map(m => `<img src="/data/boundaries/${encodeURIComponent(m)}" alt="手書きの書き込み" style="max-width:240px;display:block;margin:4px 0;border:1px solid #ccc">`).join("");
+  const memos = memoList(p).map(m => `<img src="/data/boundaries/${encodeURIComponent(m)}" alt="手書きの書き込み" class="memo">`).join("");
   const opts = statuses.map(s => `<option ${s === p["状態"] ? "selected" : ""}>${esc(s)}</option>`).join("");
-  const html = `
+  const panel = document.getElementById("bnd-panel");
+  panel.innerHTML = `
     <form class="bnd-form">
-      <b>境界 ${esc(p["番号"])}</b>　面積 約 ${Number(p["面積_m2"]).toLocaleString()} m²
+      <div class="head"><b>境界 ${esc(p["番号"])}</b>　約 ${Number(p["面積_m2"]).toLocaleString()} m²<button type="button" class="close" aria-label="閉じる">×</button></div>
       ${memos ? `<div class="sub">手書きの書き込み</div>${memos}` : ""}
       <label>お名前<input name="owner" value="${esc(p["所有者"])}" autocomplete="off"></label>
-      <label>地番<input name="chiban" value="${esc(p["地番"])}" autocomplete="off"></label>
+      <label>地番（複数のときは「、」で区切る）<input name="chiban" value="${esc(p["地番"])}" autocomplete="off"></label>
+      <div class="cands"></div>
       <label>状態<select name="status">${opts}</select></label>
-      <button type="submit">保存</button><span class="msg"></span>
+      <button type="submit" class="save">保存</button><span class="msg"></span>
     </form>`;
-  const popup = new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat).setHTML(html).addTo(map);
-  const form = popup.getElement().querySelector("form");
+  const form = panel.querySelector("form");
+  const close = () => { panel.innerHTML = ""; setCandidates([]); };
+  form.querySelector(".close").addEventListener("click", close);
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  if (currentPopup) currentPopup.remove();
+  // 重なる公図の筆を、地番の候補として出す
+  const cands = kozuFeatures.length ? findCandidates(f) : [];
+  setCandidates(cands);
+  const box = form.querySelector(".cands");
+  if (cands.length) {
+    box.innerHTML = `<div class="sub">重なっている公図の筆（押すと地番に入ります）</div>` + cands.map((c, i) =>
+      `<button type="button" class="chip" data-i="${i}">${esc(c.f.properties["地番"])}<small>${Math.round(c.share * 100)}%</small></button>`).join("");
+    box.querySelectorAll(".chip").forEach(btn => btn.addEventListener("click", () => {
+      const v = cands[Number(btn.dataset.i)].f.properties["地番"];
+      const cur = form.chiban.value.split(/[、,，]\s*/).filter(Boolean);
+      if (!cur.includes(v)) cur.push(v);
+      form.chiban.value = cur.join("、");
+    }));
+  } else if (!kozuFeatures.length) {
+    box.innerHTML = `<div class="sub">公図を読み込むと、重なる筆の地番が候補に出ます</div>`;
+  }
   form.owner.focus();
   form.addEventListener("submit", async ev => {
     ev.preventDefault();
@@ -251,7 +386,7 @@ function openForm(fileName, f, lngLat) {
     const lab = labelsByFile[fileName].find(l => l.f === f);
     if (lab) renderLabel(lab.el, f.properties);
     msg.textContent = "保存しました";
-    setTimeout(() => popup.remove(), 700);
+    setTimeout(close, 900);
   });
 }
 

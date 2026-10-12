@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ヤマシルベ 古い写真の取り込み</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  :root { --forest:#10261B; --paper:#F3F0E6; --pink:#FF3D7A; --blue:#1F5FD1; --ink:#142218; --muted:#4B574E; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif; color:var(--ink); background:var(--paper); }
+  #app { display:flex; height:100%; }
+  #panel { width:360px; flex:none; background:var(--forest); color:var(--paper); padding:16px 18px; overflow:auto; }
+  #panel h1 { font-size:19px; margin:0 0 2px; }
+  #panel h1 a { color:#9CC48A; font-size:12px; margin-left:8px; font-weight:400; }
+  #panel p.sub { margin:0 0 12px; font-size:12px; color:#9CC48A; }
+  .step { background:rgba(255,255,255,.06); border-radius:8px; padding:12px; margin-top:12px; }
+  .step h2 { font-size:14px; margin:0 0 8px; color:#F3F0E6; }
+  .step h2 span { display:inline-block; width:22px; height:22px; border-radius:50%; background:#9CC48A; color:var(--forest); text-align:center; line-height:22px; font-size:13px; margin-right:6px; }
+  .hint { font-size:12px; color:#C9D6C8; line-height:1.6; margin:4px 0 8px; }
+  button, select, input[type=file] { font-size:13px; }
+  button { padding:7px 10px; border:0; border-radius:4px; background:#F3F0E6; color:var(--forest); font-weight:700; cursor:pointer; }
+  button.primary { background:#9CC48A; }
+  button.on { background:var(--pink); color:#fff; }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .ref { background:#F3F0E6; color:var(--ink); border-radius:6px; padding:8px; margin-top:8px; font-size:12px; }
+  .ref .top { display:flex; align-items:center; gap:6px; }
+  .ref .num { width:22px; height:22px; border-radius:50%; background:var(--blue); color:#fff; text-align:center; line-height:22px; font-weight:700; }
+  .ref .res { margin-left:auto; color:var(--muted); }
+  .ref .res.bad { color:#C8245A; font-weight:700; }
+  .ref img { max-width:100%; max-height:70px; display:block; margin:6px 0; border:1px solid #C9C3B2; background:#fff; }
+  .ref label { display:flex; align-items:center; gap:6px; margin-top:4px; }
+  .ref label span { width:30px; }
+  .ref input { flex:1; font-size:14px; padding:5px; border:1px solid #9AA79C; border-radius:4px; }
+  .ref .btns { display:flex; gap:6px; margin-top:6px; }
+  .ref .btns button { padding:4px 8px; font-size:12px; background:#E7E3D6; }
+  .ref .btns button.on { background:var(--pink); color:#fff; }
+  .result { font-size:13px; line-height:1.7; margin-top:8px; }
+  .result b { color:#fff; }
+  .result a { color:#9CC48A; }
+  #views { flex:1; display:flex; min-width:0; }
+  #photo-wrap { flex:1; position:relative; background:#2a2a2a; overflow:hidden; min-width:0; }
+  #photo { width:100%; height:100%; display:block; cursor:grab; }
+  #photo.add { cursor:crosshair; }
+  #map { flex:1; min-width:0; background:#fff; }
+  .pane-label { position:absolute; left:10px; top:10px; background:rgba(16,38,27,.85); color:var(--paper); font-size:12px; padding:4px 8px; border-radius:4px; pointer-events:none; }
+  #mode { position:absolute; left:50%; top:10px; transform:translateX(-50%); background:var(--pink); color:#fff; font-size:13px; font-weight:700; padding:6px 12px; border-radius:4px; display:none; z-index:5; }
+  .map-ref { width:24px; height:24px; border-radius:50%; background:var(--blue); color:#fff; font-weight:700; font-size:13px; text-align:center; line-height:22px; border:2px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.5); }
+  @media (max-width: 900px) { #app { flex-direction:column; } #panel { width:100%; max-height:45%; } #views { flex-direction:column; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="panel">
+    <h1>古い写真の取り込み<a href="/">← 地図に戻る</a></h1>
+    <p class="sub">青い●と緯度経度で位置を合わせ、赤い線を境界にする</p>
+
+    <div class="step">
+      <h2><span>1</span>写真を選ぶ</h2>
+      <p class="hint">スキャンやスマホで撮った写真（JPEG・PNG・PDF）。位置が分かる場所に<b>青いペン</b>で●を描き、横に緯度・経度を書いておきます。境界は<b>赤いペン</b>で囲みます。</p>
+      <input type="file" id="file" accept="image/*,.pdf">
+      <div class="row" style="margin-top:8px"><select id="existing" style="flex:1"><option value="">前に取り込んだ写真…</option></select></div>
+    </div>
+
+    <div class="step">
+      <h2><span>2</span>基準点（青い●）</h2>
+      <p class="hint">見つからない●は、「写真に点を足す」を押してから写真をクリック。手書きの数字を見ながら緯度・経度を入れるか、「地図で指定」で地図をクリックします。</p>
+      <div class="row">
+        <button id="detect" disabled>青い●を探す</button>
+        <button id="add" disabled>写真に点を足す</button>
+      </div>
+      <div id="refs"></div>
+    </div>
+
+    <div class="step">
+      <h2><span>3</span>位置合わせ</h2>
+      <p class="hint">3点以上で計算できます。点が多いほど正確になり、「ずれ」で打ち間違いに気づきやすくなります（目安は5〜6点、写真の四隅と真ん中あたり）。</p>
+      <div class="row">
+        <select id="method"><option value="auto">自動</option><option value="affine">アフィン（3点〜）</option><option value="projective">射影（4点〜）</option></select>
+        <button id="georef" class="primary" disabled>計算して地図に重ねる</button>
+      </div>
+      <label class="hint" style="display:block;margin-top:8px">写真の透明度 <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.7" style="width:100%"></label>
+      <div id="geo-result" class="result"></div>
+    </div>
+
+    <div class="step">
+      <h2><span>4</span>赤い線を取り出す</h2>
+      <p class="hint">赤以外のペンで描いた場合は、「ペンの色を拾う」を押してから、写真の線をクリックします。</p>
+      <div class="row">
+        <button id="pickpen" disabled>ペンの色を拾う</button>
+        <span id="pen" class="hint">標準（赤・ピンク・オレンジ）</span>
+      </div>
+      <div class="row" style="margin-top:8px"><button id="extract" class="primary" disabled>線を取り出す</button></div>
+      <div id="ex-result" class="result"></div>
+    </div>
+  </aside>
+
+  <div id="views">
+    <div id="photo-wrap">
+      <canvas id="photo"></canvas>
+      <div class="pane-label">古い写真（ホイールで拡大、ドラッグで移動）</div>
+      <div id="mode"></div>
+    </div>
+    <div id="map"></div>
+  </div>
+</div>
+
+<script>
+const GSI = "https://cyberjapandata.gsi.go.jp/xyz";
+const ATTR = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">国土地理院</a>';
+const $ = id => document.getElementById(id);
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let photo = null;        // 写真の情報（サーバーの meta）
+let refs = [];           // 基準点 {n, x, y, lat, lon, crop, residual_m}
+let polys = [];          // 取り出した線（写真のピクセル座標）
+let penRGB = null;
+let mode = null;         // null | "add" | "pen" | {pick: 番号}
+const img = new Image();
+const hiddenCanvas = document.createElement("canvas");
+
+// ---------------- 写真の表示（拡大・移動・クリック） ----------------
+const cv = $("photo"), ctx = cv.getContext("2d");
+let view = { s: 1, x: 0, y: 0 };
+function resize() {
+  const r = cv.getBoundingClientRect();
+  cv.width = r.width * devicePixelRatio; cv.height = r.height * devicePixelRatio;
+  draw();
+}
+function fit() {
+  if (!img.width) return;
+  const s = Math.min(cv.width / img.width, cv.height / img.height) * 0.95;
+  view = { s, x: (cv.width - img.width * s) / 2, y: (cv.height - img.height * s) / 2 };
+  draw();
+}
+function draw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = "#2a2a2a"; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!img.width) {
+    ctx.fillStyle = "#C9D6C8"; ctx.font = `${14 * devicePixelRatio}px sans-serif`;
+    ctx.fillText("左の 1 で写真を選んでください", 20 * devicePixelRatio, 60 * devicePixelRatio);
+    return;
+  }
+  ctx.setTransform(view.s, 0, 0, view.s, view.x, view.y);
+  ctx.drawImage(img, 0, 0);
+  const u = 1 / view.s * devicePixelRatio;
+  ctx.lineWidth = 3 * u; ctx.strokeStyle = "#00C2FF";
+  polys.forEach(p => { ctx.beginPath(); p.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.closePath(); ctx.stroke(); });
+  refs.forEach(r => {
+    ctx.beginPath(); ctx.arc(r.x, r.y, 13 * u, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(31,95,209,.9)"; ctx.fill(); ctx.lineWidth = 2 * u; ctx.strokeStyle = "#fff"; ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = `bold ${14 * u}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(String(r.n), r.x, r.y + 0.5 * u);
+  });
+}
+const toImg = (cx, cy) => [(cx * devicePixelRatio - view.x) / view.s, (cy * devicePixelRatio - view.y) / view.s];
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = (e.clientX - r.left) * devicePixelRatio, my = (e.clientY - r.top) * devicePixelRatio;
+  const f = Math.exp(-e.deltaY * 0.0015);
+  view.x = mx - (mx - view.x) * f; view.y = my - (my - view.y) * f; view.s *= f; draw();
+}, { passive: false });
+let drag = null;
+cv.addEventListener("mousedown", e => { drag = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y, moved: false }; });
+window.addEventListener("mousemove", e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+  if (drag.moved) { view.x = drag.vx + dx * devicePixelRatio; view.y = drag.vy + dy * devicePixelRatio; draw(); }
+});
+window.addEventListener("mouseup", e => {
+  if (!drag) return;
+  const wasClick = !drag.moved; drag = null;
+  if (!wasClick || !img.width) return;
+  const r = cv.getBoundingClientRect();
+  const [x, y] = toImg(e.clientX - r.left, e.clientY - r.top);
+  if (x < 0 || y < 0 || x > img.width || y > img.height) return;
+  if (mode === "add") {
+    const n = Math.max(0, ...refs.map(r => r.n)) + 1;
+    refs.push({ n, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, lat: "", lon: "", crop: null, auto: false });
+    setMode(null); renderRefs(); draw();
+  } else if (mode === "pen") {
+    const d = hiddenCanvas.getContext("2d").getImageData(Math.floor(x), Math.floor(y), 1, 1).data;
+    penRGB = [d[0], d[1], d[2]];
+    $("pen").innerHTML = `<span style="display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:middle;background:rgb(${penRGB})"></span> この色の線を取り出します <a href="#" id="pen-reset" style="color:#9CC48A">標準に戻す</a>`;
+    $("pen-reset").onclick = ev => { ev.preventDefault(); penRGB = null; $("pen").textContent = "標準（赤・ピンク・オレンジ）"; };
+    setMode(null);
+  }
+});
+window.addEventListener("resize", resize);
+
+function setMode(m) {
+  mode = m;
+  cv.classList.toggle("add", m === "add" || m === "pen");
+  $("add").classList.toggle("on", m === "add");
+  $("pickpen").classList.toggle("on", m === "pen");
+  const msg = m === "add" ? "写真の、位置が分かる場所をクリック" : m === "pen" ? "写真の、ペンの線の上をクリック"
+    : m && m.pick ? `点 ${m.pick} の場所を、右の地図でクリック` : "";
+  $("mode").textContent = msg; $("mode").style.display = msg ? "block" : "none";
+  renderRefs();
+}
+
+// ---------------- 地図 ----------------
+const map = new maplibregl.Map({
+  container: "map", center: [139.7, 36.5], zoom: 8,
+  style: { version: 8,
+    sources: {
+      photo: { type: "raster", tiles: [`${GSI}/seamlessphoto/{z}/{x}/{y}.jpg`], tileSize: 256, maxzoom: 18, attribution: ATTR },
+      pale: { type: "raster", tiles: [`${GSI}/pale/{z}/{x}/{y}.png`], tileSize: 256, maxzoom: 18, attribution: ATTR },
+    },
+    layers: [{ id: "photo", type: "raster", source: "photo" }, { id: "pale", type: "raster", source: "pale", layout: { visibility: "none" } }],
+  },
+});
+map.addControl(new maplibregl.NavigationControl(), "top-right");
+map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+const baseCtl = document.createElement("div");
+baseCtl.className = "maplibregl-ctrl maplibregl-ctrl-group";
+baseCtl.style.cssText = "background:#fff;padding:4px 6px;font-size:12px";
+baseCtl.innerHTML = `<label><input type="radio" name="b" value="photo" checked> 航空写真</label> <label><input type="radio" name="b" value="pale"> 淡色地図</label>`;
+map.addControl({ onAdd: () => baseCtl, onRemove: () => {} }, "top-left");
+baseCtl.querySelectorAll("input").forEach(el => el.addEventListener("change", () =>
+  ["photo", "pale"].forEach(b => map.setLayoutProperty(b, "visibility", el.value === b ? "visible" : "none"))));
+
+map.once("style.load", async () => {
+  const data = await (await fetch("/api/layers")).json();
+  for (const k of data.kozu || []) {
+    const gj = await (await fetch(k.url)).json();
+    map.addSource(`kozu-${k.name}`, { type: "geojson", data: gj });
+    map.addLayer({ id: `kozu-${k.name}`, type: "line", source: `kozu-${k.name}`, paint: { "line-color": "#FFFFFF", "line-width": 1, "line-opacity": 0.8 } });
+  }
+  const first = (data.kozu || [])[0] || (data.aerial || [])[0];
+  if (first && first.bbox) map.fitBounds([[first.bbox[0], first.bbox[1]], [first.bbox[2], first.bbox[3]]], { padding: 20, duration: 0 });
+});
+map.on("click", e => {
+  if (!(mode && mode.pick)) return;
+  const r = refs.find(r => r.n === mode.pick);
+  if (r) { r.lat = e.lngLat.lat.toFixed(6); r.lon = e.lngLat.lng.toFixed(6); }
+  setMode(null); renderMapRefs();
+});
+
+const mapMarkers = [];
+function renderMapRefs() {
+  mapMarkers.splice(0).forEach(m => m.remove());
+  refs.forEach(r => {
+    const lat = parseFloat(r.lat), lon = parseFloat(r.lon);
+    if (!(lat > 20 && lat < 46 && lon > 122 && lon < 154)) return;
+    const el = document.createElement("div"); el.className = "map-ref"; el.textContent = r.n;
+    mapMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([lon, lat]).addTo(map));
+  });
+}
+
+// ---------------- 1. 写真 ----------------
+async function loadExistingList() {
+  const list = await (await fetch("/api/oldphotos")).json();
+  $("existing").innerHTML = `<option value="">前に取り込んだ写真…</option>` +
+    list.map(p => `<option value="${esc(p.id)}">${esc(p.name)}（${esc((p.created || "").replace("T", " "))}）</option>`).join("");
+}
+async function openPhoto(meta) {
+  photo = meta; refs = meta.refs || []; polys = [];
+  await new Promise((ok, ng) => { img.onload = ok; img.onerror = ng; img.src = meta.image; });
+  hiddenCanvas.width = img.width; hiddenCanvas.height = img.height;
+  hiddenCanvas.getContext("2d").drawImage(img, 0, 0);
+  ["detect", "add", "georef", "pickpen"].forEach(id => $(id).disabled = false);
+  $("extract").disabled = !meta.georef;
+  $("geo-result").innerHTML = ""; $("ex-result").innerHTML = "";
+  resize(); fit(); renderRefs(); renderMapRefs();
+  if (meta.georef) showGeoref(meta.georef);
+}
+$("file").addEventListener("change", async e => {
+  const f = e.target.files[0]; if (!f) return;
+  $("geo-result").textContent = "";
+  const r = await fetch(`/api/oldphotos?filename=${encodeURIComponent(f.name)}`, { method: "POST", body: f });
+  if (!r.ok) { alert((await r.json()).detail); return; }
+  await openPhoto(await r.json()); loadExistingList();
+});
+$("existing").addEventListener("change", async e => {
+  if (!e.target.value) return;
+  await openPhoto(await (await fetch(`/api/oldphotos/${e.target.value}`)).json());
+});
+
+// ---------------- 2. 基準点 ----------------
+$("detect").onclick = async () => {
+  $("detect").disabled = true; $("detect").textContent = "探しています…";
+  const r = await fetch(`/api/oldphotos/${photo.id}/detect`, { method: "POST" });
+  $("detect").disabled = false; $("detect").textContent = "青い●を探す";
+  if (!r.ok) { alert((await r.json()).detail); return; }
+  refs = (await r.json()).refs;
+  if (!refs.length) alert("青い●が見つかりませんでした。「写真に点を足す」で手で指定できます。");
+  renderRefs(); renderMapRefs(); draw();
+};
+$("add").onclick = () => setMode(mode === "add" ? null : "add");
+$("pickpen").onclick = () => setMode(mode === "pen" ? null : "pen");
+
+function renderRefs() {
+  const box = $("refs");
+  if (!refs.length) { box.innerHTML = `<p class="hint">まだ基準点がありません。</p>`; return; }
+  box.innerHTML = refs.map(r => {
+    const bad = !!r.suspect;
+    const res = r.residual_m != null ? `<span class="res ${bad ? "bad" : ""}" title="計算した位置と、入力した緯度経度の差">ずれ ${r.residual_m} m${bad ? "（まずここを確認）" : ""}</span>` : "";
+    return `<div class="ref" data-n="${r.n}">
+      <div class="top"><span class="num">${r.n}</span>${r.auto ? "自動で見つけた点" : "手で足した点"}${res}</div>
+      ${r.crop ? `<img src="${esc(r.crop)}" alt="手書きの緯度経度">` : ""}
+      <label><span>緯度</span><input data-k="lat" value="${esc(r.lat)}" placeholder="例 36.6960 または 36°41′45″" autocomplete="off"></label>
+      <label><span>経度</span><input data-k="lon" value="${esc(r.lon)}" placeholder="例 140.6740" autocomplete="off"></label>
+      <div class="btns"><button data-act="pick" class="${mode && mode.pick === r.n ? "on" : ""}">地図で指定</button><button data-act="show">写真で見る</button><button data-act="del">削除</button></div>
+    </div>`;
+  }).join("");
+  box.querySelectorAll(".ref").forEach(div => {
+    const r = refs.find(x => x.n === Number(div.dataset.n));
+    div.querySelectorAll("input").forEach(inp => inp.addEventListener("input", () => {
+      // 「36.6960, 140.6740」と緯度の欄にまとめて貼り付けたら、分けて入れる
+      const m = inp.value.match(/^\s*([\d.]+)\s*[,、\s]\s*([\d.]+)\s*$/);
+      if (inp.dataset.k === "lat" && m) { r.lat = m[1]; r.lon = m[2]; renderRefs(); }
+      else r[inp.dataset.k] = inp.value;
+      renderMapRefs();
+    }));
+    div.querySelector('[data-act="pick"]').onclick = () => setMode(mode && mode.pick === r.n ? null : { pick: r.n });
+    div.querySelector('[data-act="show"]').onclick = () => {
+      view.s = Math.max(view.s, 1); view.x = cv.width / 2 - r.x * view.s; view.y = cv.height / 2 - r.y * view.s; draw();
+    };
+    div.querySelector('[data-act="del"]').onclick = () => { refs = refs.filter(x => x !== r); renderRefs(); renderMapRefs(); draw(); };
+  });
+}
+
+// ---------------- 3. 位置合わせ ----------------
+$("georef").onclick = async () => {
+  $("geo-result").textContent = "計算しています…";
+  const r = await fetch(`/api/oldphotos/${photo.id}/georef`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refs, method: $("method").value }),
+  });
+  const body = await r.json();
+  if (!r.ok) { $("geo-result").innerHTML = `<span style="color:#FFB3C8">${esc(body.detail)}</span>`; return; }
+  photo.georef = body;
+  refs.forEach(r => { delete r.residual_m; delete r.suspect; });
+  body.points.forEach(p => { const x = refs.find(r => r.n === p.n); if (x) Object.assign(x, { residual_m: p.residual_m, suspect: p.suspect, lat: p.lat, lon: p.lon }); });
+  showGeoref(body); renderRefs(); renderMapRefs();
+  $("extract").disabled = false;
+};
+function showGeoref(g) {
+  const name = { affine: "アフィン", projective: "射影" }[g.method] || g.method;
+  $("geo-result").innerHTML = `<b>${name}変換</b>（基準点 ${g.points.length}）<br>平均のずれ <b>${g.rms_m} m</b>　写真1ピクセル ≒ ${g.ground_m_per_px} m` +
+    (g.note ? `<br><span style="color:#C9D6C8">${esc(g.note)}</span>` : "");
+  const src = map.getSource("aligned");
+  if (src) src.updateImage({ url: g.preview.url, coordinates: g.preview.coordinates });
+  else {
+    map.addSource("aligned", { type: "image", url: g.preview.url, coordinates: g.preview.coordinates });
+    const firstKozu = map.getStyle().layers.find(l => l.id.startsWith("kozu-"));
+    map.addLayer({ id: "aligned", type: "raster", source: "aligned", paint: { "raster-opacity": Number($("opacity").value) } }, firstKozu && firstKozu.id);
+  }
+  const c = g.preview.coordinates;
+  map.fitBounds([[c[0][0], c[2][1]], [c[1][0], c[0][1]]], { padding: 30 });
+}
+$("opacity").addEventListener("input", e => { if (map.getLayer("aligned")) map.setPaintProperty("aligned", "raster-opacity", Number(e.target.value)); });
+
+// ---------------- 4. 線を取り出す ----------------
+$("extract").onclick = async () => {
+  $("ex-result").textContent = "取り出しています…";
+  const r = await fetch(`/api/oldphotos/${photo.id}/extract`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pen_rgb: penRGB }),
+  });
+  const body = await r.json();
+  if (!r.ok) { $("ex-result").innerHTML = `<span style="color:#FFB3C8">${esc(body.detail)}</span>`; return; }
+  polys = body.polygons_px; draw();
+  const areas = body.areas_m2.map((a, i) => `境界 ${i + 1}：約 ${a.toLocaleString()} m²`).join("<br>");
+  $("ex-result").innerHTML = body.count
+    ? `<b>境界 ${body.count} か所</b>、書き込み ${body.memos} か所<br>${areas}<br><a href="/">→ 地図で名前・地番を入力する</a>`
+    : `境界が見つかりませんでした。線が閉じているか、ペンの色が合っているかを確かめてください。`;
+  const gj = await (await fetch(`/data/boundaries/${encodeURIComponent(body.name)}.geojson`)).json();
+  if (map.getSource("extracted")) map.getSource("extracted").setData(gj);
+  else {
+    map.addSource("extracted", { type: "geojson", data: gj });
+    map.addLayer({ id: "extracted-fill", type: "fill", source: "extracted", paint: { "fill-color": "#FF3D7A", "fill-opacity": 0.25 } });
+    map.addLayer({ id: "extracted-line", type: "line", source: "extracted", paint: { "line-color": "#FF3D7A", "line-width": 3 } });
+  }
+};
+
+resize(); loadExistingList(); renderRefs();
+</script>
+</body>
+</html>
