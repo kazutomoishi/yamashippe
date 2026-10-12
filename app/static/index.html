@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ヤマシルベ 試作版</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  :root { --forest:#10261B; --paper:#F3F0E6; --pink:#FF3D7A; --ink:#142218; --muted:#4B574E; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif; color:var(--ink); background:var(--paper); }
+  #app { display:flex; height:100%; }
+  #panel { width:300px; flex:none; background:var(--forest); color:var(--paper); padding:20px; overflow:auto; }
+  #panel h1 { font-size:20px; margin:0 0 4px; }
+  #panel p.sub { margin:0 0 20px; font-size:12px; color:#9CC48A; }
+  #panel h2 { font-size:13px; margin:20px 0 8px; color:#9CC48A; letter-spacing:.08em; }
+  label { display:flex; gap:8px; align-items:center; font-size:14px; padding:6px 0; cursor:pointer; }
+  input[type=range] { width:100%; }
+  .empty { font-size:13px; color:#C9D6C8; line-height:1.6; }
+  #map { flex:1; }
+  #status { position:absolute; right:12px; bottom:36px; background:rgba(16,38,27,.85); color:var(--paper); font-size:12px; padding:6px 10px; border-radius:6px; }
+  @media (max-width: 700px) { #app { flex-direction:column; } #panel { width:100%; max-height:40%; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="panel">
+    <h1>ヤマシルベ</h1>
+    <p class="sub">試作版・ローカル確認用</p>
+
+    <h2>背景</h2>
+    <label><input type="radio" name="base" value="photo" checked> 最新の航空写真</label>
+    <label><input type="radio" name="base" value="std"> 標準地図</label>
+
+    <h2>保存した航空写真</h2>
+    <div id="aerial-list" class="empty">data/aerial に画像がありません。scripts/fetch_aerial.py で取得してください。</div>
+    <label style="display:block">透明度 <input id="aerial-opacity" type="range" min="0" max="1" step="0.05" value="1"></label>
+
+    <h2>公図</h2>
+    <div id="kozu-list" class="empty">data/kozu に GeoJSON がありません。</div>
+  </aside>
+  <div id="map"></div>
+</div>
+<div id="status">緯度・経度</div>
+
+<script>
+const GSI = "https://cyberjapandata.gsi.go.jp/xyz";
+const ATTR = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">国土地理院</a>';
+
+const map = new maplibregl.Map({
+  container: "map",
+  center: [139.7, 36.5],
+  zoom: 8,
+  style: {
+    version: 8,
+    sources: {
+      photo: { type: "raster", tiles: [`${GSI}/seamlessphoto/{z}/{x}/{y}.jpg`], tileSize: 256, maxzoom: 18, attribution: ATTR },
+      std:   { type: "raster", tiles: [`${GSI}/std/{z}/{x}/{y}.png`], tileSize: 256, maxzoom: 18, attribution: ATTR },
+    },
+    layers: [
+      { id: "photo", type: "raster", source: "photo" },
+      { id: "std", type: "raster", source: "std", layout: { visibility: "none" } },
+    ],
+  },
+});
+map.addControl(new maplibregl.NavigationControl(), "top-right");
+map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+
+document.querySelectorAll('input[name=base]').forEach(el => el.addEventListener("change", () => {
+  map.setLayoutProperty("photo", "visibility", el.value === "photo" ? "visible" : "none");
+  map.setLayoutProperty("std", "visibility", el.value === "std" ? "visible" : "none");
+}));
+
+map.on("mousemove", e => {
+  document.getElementById("status").textContent =
+    `緯度 ${e.lngLat.lat.toFixed(6)}　経度 ${e.lngLat.lng.toFixed(6)}`;
+});
+
+function bboxOfGeoJSON(gj) {
+  let w = 180, s = 90, e = -180, n = -90;
+  const walk = c => { if (typeof c[0] === "number") { w = Math.min(w, c[0]); e = Math.max(e, c[0]); s = Math.min(s, c[1]); n = Math.max(n, c[1]); } else c.forEach(walk); };
+  (gj.features || []).forEach(f => f.geometry && walk(f.geometry.coordinates));
+  return [w, s, e, n];
+}
+
+function checkbox(container, text, onToggle) {
+  const label = document.createElement("label");
+  const input = document.createElement("input");
+  input.type = "checkbox";
+  input.addEventListener("change", () => onToggle(input.checked));
+  label.append(input, text);
+  container.append(label);
+  return input;
+}
+
+async function loadLayers() {
+  const res = await fetch("/api/layers");
+  const { aerial, kozu } = await res.json();
+
+  const aerialBox = document.getElementById("aerial-list");
+  if (aerial.length) aerialBox.textContent = "";
+  aerial.forEach(a => {
+    const id = `aerial-${a.name}`;
+    map.addSource(id, { type: "image", url: a.url, coordinates: a.coordinates });
+    map.addLayer({ id, type: "raster", source: id, layout: { visibility: "none" } });
+    checkbox(aerialBox, `${a.label}（${a.name}）`, on => {
+      map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+      if (on) map.fitBounds([[a.bbox[0], a.bbox[1]], [a.bbox[2], a.bbox[3]]], { padding: 40 });
+    });
+  });
+  document.getElementById("aerial-opacity").addEventListener("input", e => {
+    aerial.forEach(a => map.setPaintProperty(`aerial-${a.name}`, "raster-opacity", Number(e.target.value)));
+  });
+
+  const kozuBox = document.getElementById("kozu-list");
+  if (kozu.length) kozuBox.textContent = "";
+  for (const k of kozu) {
+    const gj = await (await fetch(k.url)).json();
+    const bbox = bboxOfGeoJSON(gj);
+    const outOfJapan = bbox[0] < 120 || bbox[2] > 155 || bbox[1] < 20 || bbox[3] > 47;
+    const id = `kozu-${k.name}`;
+    map.addSource(id, { type: "geojson", data: gj });
+    map.addLayer({ id: `${id}-line`, type: "line", source: id, paint: { "line-color": "#FFFFFF", "line-width": 1.5 } });
+    map.addLayer({ id: `${id}-fill`, type: "fill", source: id, paint: { "fill-color": "#FFFFFF", "fill-opacity": 0.05 } });
+    map.on("click", `${id}-fill`, e => {
+      const props = e.features[0].properties;
+      const rows = Object.entries(props).map(([k, v]) => `<tr><th style="text-align:left;padding-right:8px">${k}</th><td>${v}</td></tr>`).join("");
+      new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<table style="font-size:12px">${rows}</table>`).addTo(map);
+    });
+    const input = checkbox(kozuBox, outOfJapan ? `${k.name}（座標なし：任意座標の可能性）` : k.name, on => {
+      ["line", "fill"].forEach(s => map.setLayoutProperty(`${id}-${s}`, "visibility", on ? "visible" : "none"));
+      if (on && !outOfJapan) map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 40 });
+    });
+    input.checked = !outOfJapan;
+    if (outOfJapan) ["line", "fill"].forEach(s => map.setLayoutProperty(`${id}-${s}`, "visibility", "none"));
+    else map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 40 });
+  }
+}
+
+// 背景タイルの読み込みを待たず、スタイルの準備ができた時点で重ねる
+map.once("style.load", () => loadLayers().catch(err => {
+  console.error(err);
+  document.getElementById("status").textContent = "データの読み込みに失敗しました: " + err.message;
+}));
+</script>
+</body>
+</html>

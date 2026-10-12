@@ -1,0 +1,29 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "ヤマシルベ：サーバーを起動",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "uvicorn",
+      "args": ["app.main:app", "--reload", "--port", "8000"],
+      "cwd": "${workspaceFolder}",
+      "jinja": false
+    },
+    {
+      "name": "航空写真を取得（サンプル）",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/fetch_aerial.py",
+      "args": ["--bbox", "${input:bbox}", "--zoom", "17", "--layer", "now", "--name", "sample"],
+      "cwd": "${workspaceFolder}"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "bbox",
+      "type": "promptString",
+      "description": "範囲（西経度,南緯度,東経度,北緯度）"
+    }
+  ]
+}
