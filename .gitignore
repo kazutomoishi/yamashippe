@@ -4,5 +4,6 @@ __pycache__/
 data/aerial/*
 data/kozu/*
 data/raw/
+data/sheets/
 !data/aerial/.gitkeep
 !data/kozu/.gitkeep
