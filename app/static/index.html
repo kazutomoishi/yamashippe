@@ -20,6 +20,17 @@
   .empty { font-size:13px; color:#C9D6C8; line-height:1.6; }
   #map { flex:1; }
   #status { position:absolute; right:12px; bottom:36px; background:rgba(16,38,27,.85); color:var(--paper); font-size:12px; padding:6px 10px; border-radius:6px; }
+  .bnd-label { display:flex; flex-direction:column; align-items:center; gap:2px; cursor:pointer; }
+  .bnd-label img { max-width:140px; max-height:48px; background:#fff; border:2px solid #FF3D7A; border-radius:4px; }
+  .bnd-text { background:#FF3D7A; color:#fff; font-weight:700; font-size:14px; padding:3px 8px; border-radius:4px; white-space:nowrap; box-shadow:0 1px 3px rgba(0,0,0,.4); }
+  .bnd-status, .bnd-hint { background:rgba(16,38,27,.85); color:#F3F0E6; font-size:11px; padding:1px 6px; border-radius:3px; white-space:nowrap; }
+  .s-同意済み { background:#2F6B45; } .s-確認済み { background:#1F5F8B; }
+  .bnd-form { font-size:12px; display:flex; flex-direction:column; gap:6px; min-width:220px; }
+  .bnd-form .sub { color:#4B574E; margin-top:4px; }
+  .bnd-form label { display:flex; flex-direction:column; gap:2px; padding:0; cursor:auto; font-size:12px; color:#142218; }
+  .bnd-form input, .bnd-form select { font-size:14px; padding:6px; border:1px solid #9AA79C; border-radius:4px; }
+  .bnd-form button { margin-top:4px; padding:8px; font-size:14px; font-weight:700; color:#fff; background:#10261B; border:0; border-radius:4px; cursor:pointer; }
+  .bnd-form .msg { font-size:12px; color:#2F6B45; margin-left:6px; }
   @media (max-width: 700px) { #app { flex-direction:column; } #panel { width:100%; max-height:40%; } }
 </style>
 </head>
@@ -39,6 +50,9 @@
 
     <h2>公図</h2>
     <div id="kozu-list" class="empty">data/kozu に GeoJSON がありません。</div>
+
+    <h2>聞き取った境界</h2>
+    <div id="bnd-list" class="empty">まだありません。scripts/read_sheet.py で用紙を読み取ってください。</div>
   </aside>
   <div id="map"></div>
 </div>
@@ -96,7 +110,9 @@ function checkbox(container, text, onToggle) {
 
 async function loadLayers() {
   const res = await fetch("/api/layers");
-  const { aerial, kozu } = await res.json();
+  const data = await res.json();
+  const { aerial, kozu, boundaries = [] } = data;
+  if (data.statuses) statuses = data.statuses;
 
   const aerialBox = document.getElementById("aerial-list");
   if (aerial.length) aerialBox.textContent = "";
@@ -124,6 +140,7 @@ async function loadLayers() {
     map.addLayer({ id: `${id}-line`, type: "line", source: id, paint: { "line-color": "#FFFFFF", "line-width": 1.5 } });
     map.addLayer({ id: `${id}-fill`, type: "fill", source: id, paint: { "fill-color": "#FFFFFF", "fill-opacity": 0.05 } });
     map.on("click", `${id}-fill`, e => {
+      if (bndFillLayers.length && map.queryRenderedFeatures(e.point, { layers: bndFillLayers }).length) return;
       const props = e.features[0].properties;
       const rows = Object.entries(props).map(([k, v]) => `<tr><th style="text-align:left;padding-right:8px">${k}</th><td>${v}</td></tr>`).join("");
       new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<table style="font-size:12px">${rows}</table>`).addTo(map);
@@ -136,6 +153,106 @@ async function loadLayers() {
     if (outOfJapan) ["line", "fill"].forEach(s => map.setLayoutProperty(`${id}-${s}`, "visibility", "none"));
     else map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 40 });
   }
+
+  const bndBox = document.getElementById("bnd-list");
+  if (boundaries.length) bndBox.textContent = "";
+  for (const b of boundaries) {
+    const gj = await (await fetch(b.url)).json();
+    const bbox = bboxOfGeoJSON(gj);
+    const id = `bnd-${b.name}`;
+    map.addSource(id, { type: "geojson", data: gj });
+    map.addLayer({ id: `${id}-fill`, type: "fill", source: id, paint: { "fill-color": "#FF3D7A", "fill-opacity": 0.25 } });
+    map.addLayer({ id: `${id}-line`, type: "line", source: id, paint: { "line-color": "#FF3D7A", "line-width": 3 } });
+    bndFillLayers.push(`${id}-fill`);
+
+    // 多角形ごとに、真ん中へ名前・地番の札を置く
+    const labels = gj.features.map(f => {
+      const el = document.createElement("div");
+      el.className = "bnd-label";
+      const marker = new maplibregl.Marker({ element: el }).setLngLat(centerOf(f)).addTo(map);
+      el.addEventListener("click", ev => { ev.stopPropagation(); openForm(b.name, f, centerOf(f)); });
+      renderLabel(el, f.properties);
+      return { f, el, marker };
+    });
+    labelsByFile[b.name] = labels;
+
+    map.on("click", `${id}-fill`, e => {
+      const num = e.features[0].properties["番号"];
+      const hit = labels.find(l => l.f.properties["番号"] === num);
+      if (hit) openForm(b.name, hit.f, e.lngLat);
+    });
+    const input = checkbox(bndBox, `${b.name}（${gj.features.length} か所）`, on => {
+      ["fill", "line"].forEach(s => map.setLayoutProperty(`${id}-${s}`, "visibility", on ? "visible" : "none"));
+      labels.forEach(l => (l.el.style.display = on ? "" : "none"));
+      if (on) map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 80 });
+    });
+    input.checked = true;
+    map.fitBounds([[bbox[0], bbox[1]], [bbox[2], bbox[3]]], { padding: 80 });
+  }
+}
+
+// ---- 聞き取った境界：名前・地番の札と入力欄 ----
+const bndFillLayers = [];
+const labelsByFile = {};
+let statuses = ["聞き取り中", "確認済み", "同意済み"];
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function centerOf(f) {
+  const ring = f.geometry.coordinates[0];
+  const xs = ring.map(p => p[0]), ys = ring.map(p => p[1]);
+  return [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
+}
+
+function memoList(p) {
+  const m = p["メモ画像"];
+  if (Array.isArray(m)) return m;
+  try { return JSON.parse(m || "[]"); } catch (_) { return []; }
+}
+
+function renderLabel(el, p) {
+  const text = [p["所有者"], p["地番"]].filter(Boolean).join("　");
+  if (text) {
+    el.innerHTML = `<span class="bnd-text">${esc(text)}</span><span class="bnd-status s-${esc(p["状態"])}">${esc(p["状態"] || "")}</span>`;
+  } else {
+    const memos = memoList(p);
+    el.innerHTML = memos.length
+      ? memos.map(m => `<img src="/data/boundaries/${encodeURIComponent(m)}" alt="手書きの書き込み">`).join("") + `<span class="bnd-hint">クリックして入力</span>`
+      : `<span class="bnd-hint">境界 ${p["番号"]}：クリックして入力</span>`;
+  }
+}
+
+function openForm(fileName, f, lngLat) {
+  const p = f.properties;
+  const memos = memoList(p).map(m => `<img src="/data/boundaries/${encodeURIComponent(m)}" alt="手書きの書き込み" style="max-width:240px;display:block;margin:4px 0;border:1px solid #ccc">`).join("");
+  const opts = statuses.map(s => `<option ${s === p["状態"] ? "selected" : ""}>${esc(s)}</option>`).join("");
+  const html = `
+    <form class="bnd-form">
+      <b>境界 ${esc(p["番号"])}</b>　面積 約 ${Number(p["面積_m2"]).toLocaleString()} m²
+      ${memos ? `<div class="sub">手書きの書き込み</div>${memos}` : ""}
+      <label>お名前<input name="owner" value="${esc(p["所有者"])}" autocomplete="off"></label>
+      <label>地番<input name="chiban" value="${esc(p["地番"])}" autocomplete="off"></label>
+      <label>状態<select name="status">${opts}</select></label>
+      <button type="submit">保存</button><span class="msg"></span>
+    </form>`;
+  const popup = new maplibregl.Popup({ maxWidth: "280px" }).setLngLat(lngLat).setHTML(html).addTo(map);
+  const form = popup.getElement().querySelector("form");
+  form.owner.focus();
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const msg = form.querySelector(".msg");
+    msg.textContent = "保存中…";
+    const body = { 所有者: form.owner.value, 地番: form.chiban.value, 状態: form.status.value };
+    const r = await fetch(`/api/boundaries/${encodeURIComponent(fileName)}/${p["番号"]}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    if (!r.ok) { msg.textContent = "保存できませんでした: " + (await r.json()).detail; return; }
+    const saved = (await r.json()).properties;
+    Object.assign(f.properties, saved);
+    const lab = labelsByFile[fileName].find(l => l.f === f);
+    if (lab) renderLabel(lab.el, f.properties);
+    msg.textContent = "保存しました";
+    setTimeout(() => popup.remove(), 700);
+  });
 }
 
 // 背景タイルの読み込みを待たず、スタイルの準備ができた時点で重ねる

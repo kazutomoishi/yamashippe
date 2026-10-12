@@ -5,5 +5,7 @@ data/aerial/*
 data/kozu/*
 data/raw/
 data/sheets/
+data/scans/ 
+data/boundaries/
 !data/aerial/.gitkeep
 !data/kozu/.gitkeep
