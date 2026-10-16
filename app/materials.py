@@ -84,6 +84,33 @@ def file_bbox(path: Path) -> list[float] | None:
     return bb
 
 
+_codes_cache: dict[str, tuple[float, set[str]]] = {}
+
+
+def file_codes(path: Path) -> set[str]:
+    """公図の GeoJSON に入っている市区町村コード。"""
+    key, mtime = str(path), path.stat().st_mtime
+    hit = _codes_cache.get(key)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    fc = json.loads(path.read_text(encoding="utf-8"))
+    codes = {str(f["properties"]["市区町村コード"]).zfill(5) for f in fc.get("features", [])
+             if (f.get("properties") or {}).get("市区町村コード")}
+    _codes_cache[key] = (mtime, codes)
+    return codes
+
+
+def kozu_codes_near(target: list[float], files: list[Path]) -> set[str]:
+    """写真の範囲に重なる公図ファイルに入っている市区町村コードを全部。"""
+    tw, ts, te, tn = target
+    codes: set[str] = set()
+    for p in files:
+        bb = file_bbox(p)
+        if bb and bb[0] < te and bb[2] > tw and bb[1] < tn and bb[3] > ts:
+            codes |= file_codes(p)
+    return codes
+
+
 def covered_share(target: list[float], files: list[Path]) -> tuple[float, str | None]:
     """写真の範囲のうち、いちばんよく重なるファイルが何割を覆っているか。"""
     tw, ts, te, tn = target
@@ -177,16 +204,24 @@ def muni_advice(m: dict, pid: str) -> dict:
 def coverage(pid: str) -> dict:
     bbox = photo_bbox(pid)
     c_share, c_name = covered_share(bbox, sorted(CONTOURS.glob("*.geojson")) if CONTOURS.exists() else [])
-    k_share, k_name = covered_share(bbox, sorted(KOZU.glob("*.geojson")) if KOZU.exists() else [])
+    kozu_files = sorted(KOZU.glob("*.geojson")) if KOZU.exists() else []
+    k_share, k_name = covered_share(bbox, kozu_files)
     out = {
         "bbox": bbox,
         "contours": {"ok": c_share >= 0.9, "share": round(c_share, 2), "file": c_name},
-        "kozu": {"ok": k_share >= 0.9, "share": round(k_share, 2), "file": k_name},
+        "kozu": {"ok": k_share >= 0.9, "share": round(k_share, 2), "file": k_name, "have": []},
         "munis": [],
     }
+    # 写真が2つの市にかかっていると、片方の市の公図だけでも範囲は埋まって見える。市ごとに確かめる
+    munis = munis_for(bbox)
+    have = kozu_codes_near(bbox, kozu_files)
+    missing = [m for m in munis if m["code"] not in have]
+    out["kozu"]["have"] = [m["name"].split(" ")[-1] for m in munis if m["code"] in have]
+    if missing:
+        out["kozu"]["ok"] = False
     if not out["kozu"]["ok"]:
-        out["munis"] = [muni_advice(m, pid) for m in munis_for(bbox)]
-        if not out["munis"]:
+        out["munis"] = [muni_advice(m, pid) for m in (missing or munis)]
+        if not munis:
             out["muni_error"] = "国土地理院の住所検索につながりませんでした。インターネットにつながっているか確かめてください。"
     return out
 
@@ -215,8 +250,9 @@ def make_kozu(pid: str, code: str) -> dict:
         if p.returncode != 0 or not fgb.exists():
             raise ValueError("公図の変換に失敗しました: " + (p.stderr or p.stdout)[-400:])
     ck = load_script("clip_kozu")
-    res = ck.clip(fgb, photo_bbox(pid, pad=0.1), name=f"photo-{pid}", out=KOZU, log=logs.append)
-    return {**res, "url": f"/data/kozu/photo-{pid}.geojson", "log": logs}
+    # 写真が2つの市にかかるときに上書きし合わないよう、市ごとに別のファイルにする
+    res = ck.clip(fgb, photo_bbox(pid, pad=0.1), name=f"photo-{pid}-{code}", out=KOZU, log=logs.append)
+    return {**res, "url": f"/data/kozu/photo-{pid}-{code}.geojson", "log": logs}
 
 
 # ---------- 境界の候補 ----------

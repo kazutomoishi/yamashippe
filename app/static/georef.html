@@ -598,7 +598,8 @@ function showLayer(id, url, kind) {
       map.addSource(id, { type: "geojson", data: gj });
       const before = map.getLayer("extracted-fill") ? "extracted-fill" : undefined;
       if (kind === "contours") map.addLayer({ id, type: "line", source: id, paint: {
-        "line-color": "#A0522D", "line-opacity": 0.8, "line-width": ["match", ["get", "種類"], "計曲線", 1.4, 0.6] } }, before);
+        // 森の濃い緑の上でも見えるよう、明るめの茶色で少し太く
+        "line-color": "#E0904A", "line-opacity": 0.9, "line-width": ["match", ["get", "種類"], "計曲線", 1.8, 0.9] } }, before);
       else if (kind === "kozu") map.addLayer({ id, type: "line", source: id, paint: { "line-color": "#FFFFFF", "line-width": 1, "line-opacity": 0.9 } }, before);
       else map.addLayer({ id, type: "line", source: id, paint: {
         "line-color": ["match", ["get", "種類"], "尾根", CAND_COLOR["尾根"], "谷", CAND_COLOR["谷"], CAND_COLOR["林相の境目"]],
@@ -636,7 +637,8 @@ async function checkCoverage() {
   // 公図
   html += `<div class="mat"><span class="st">公図</span>　` + (c.kozu.ok
     ? `<span class="ok">あります</span>（${esc(c.kozu.file)}）`
-    : `<span class="ng">${c.kozu.share ? `一部だけ（${pct(c.kozu.share)}）` : "ありません"}</span>`);
+    : `<span class="ng">${c.kozu.have.length ? `${esc(c.kozu.have.join("・"))}の分だけ` : c.kozu.share ? `一部だけ（${pct(c.kozu.share)}）` : "ありません"}</span>`);
+  if (!c.kozu.ok && c.kozu.have.length) html += `<br>この写真は、ほかの市町村にもかかっています。`;
   if (!c.kozu.ok) {
     if (c.muni_error) html += `<br>${esc(c.muni_error)}`;
     for (const m of c.munis) {
@@ -665,6 +667,8 @@ async function checkCoverage() {
       <label><input type="checkbox" class="kind" value="林相の境目" checked> <span style="color:#C9A400">━ ━</span> 林相の境目</label></div>
     <div id="cand-msg"></div></div>`;
   box.innerHTML = html;
+  // 等高線がすでにあれば、地図に出す（公図は画面を開いたときに出している）
+  if (c.contours.file) showLayer("mat-contours", `/data/contours/${encodeURIComponent(c.contours.file)}.geojson`, "contours");
 
   $("mk-contours").onclick = async e => {
     e.target.disabled = true; $("c-msg").textContent = "作っています（30秒ほど）…";
@@ -681,7 +685,7 @@ async function checkCoverage() {
     try {
       const b = await post(`/api/oldphotos/${photo.id}/kozu/${btn.dataset.kozu}`);
       msg.innerHTML = `<span class="ok">できました</span>：${b.count} 筆` + (b.arbitrary ? `（うち任意座標 ${b.arbitrary} 筆は位置が無いため重なりません）` : "");
-      showLayer("mat-kozu", b.url, "kozu");
+      showLayer(`mat-kozu-${btn.dataset.kozu}`, b.url, "kozu");
     } catch (err) { msg.innerHTML = `<span class="ng">${esc(err.message)}</span>`; }
     btn.disabled = false;
   });

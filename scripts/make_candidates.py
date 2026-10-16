@@ -44,6 +44,8 @@ KIND_NAMES = {"ridge": "尾根", "valley": "谷", "stand": "林相の境目"}
 MIN_RELIEF_M = 20.0    # まわりの高低差がこれより小さい（平らな）所の尾根・谷は出さない
 MIN_TERRAIN_M = 100    # これより短い尾根・谷は出さない
 MIN_STAND_M = 80       # これより短い林相の境目は出さない
+MIN_LOCAL_M = 6.0      # すぐ近く（約80m四方）の高低差がこれより小さい部分（田んぼの中など）は、線から切り落とす
+STAND_SMOOTH_M = 10    # 林相の区画の形をならす幅（m）。階段のようなガタガタを取る
 
 
 def _load(name: str):
@@ -112,6 +114,34 @@ def trace_lines(skel: np.ndarray, min_px: int) -> list[list[tuple[int, int]]]:
     return lines
 
 
+def split_where(path: list[tuple[int, int]], ok) -> list[list[tuple[int, int]]]:
+    """線のうち ok(r, c) が成り立つ部分だけを、ひと続きごとに分けて返す。"""
+    pieces, cur = [], []
+    for r, c in path:
+        if ok(r, c):
+            cur.append((r, c))
+        elif cur:
+            pieces.append(cur); cur = []
+    if cur:
+        pieces.append(cur)
+    return pieces
+
+
+def smooth_labels(labels: np.ndarray, sigma: float) -> np.ndarray:
+    """区画の形をならす。各画素を、まわり（ぼかした範囲）でいちばん多い区画にする。0（使わない所）はそのまま。"""
+    best = np.full(labels.shape, -1.0)
+    out = labels.copy()
+    for lab_id in np.unique(labels):
+        if lab_id == 0:
+            continue
+        score = ndi.gaussian_filter((labels == lab_id).astype(np.float32), sigma)
+        better = score > best
+        out[better] = lab_id
+        best[better] = score[better]
+    out[labels == 0] = 0
+    return out
+
+
 def simplify(path: list[tuple[int, int]], step: int) -> list[tuple[int, int]]:
     return path[::step] + ([path[-1]] if (len(path) - 1) % step else [])
 
@@ -167,6 +197,8 @@ def terrain_lines(d: dict, kinds: set[str], min_area_m2: float, log=print) -> li
     # まわり約300m四方の高低差（m）。山なら大きく、田んぼや町はほぼ0
     win = max(3, int(300 / m_per_px))
     relief = ndi.maximum_filter(dem, size=win) - ndi.minimum_filter(dem, size=win)
+    near = max(3, int(80 / m_per_px))
+    local = ndi.maximum_filter(dem, size=near) - ndi.minimum_filter(dem, size=near)
     feats = []
     for kind in ("valley", "ridge"):
         if kind not in kinds:
@@ -179,6 +211,9 @@ def terrain_lines(d: dict, kinds: set[str], min_area_m2: float, log=print) -> li
         lines = trace_lines(skel, min_px=max(8, int(MIN_TERRAIN_M / m_per_px)))
         # 田んぼや町のような平らな所の「尾根・谷」は、わずかな凸凹なので除く（山の中だけ残す）
         lines = [p for p in lines if float(np.mean([relief[r, c] for r, c in p])) >= MIN_RELIEF_M]
+        # 山すその田んぼに出た部分は切り落とす（まわり300mには山があっても、すぐ近くは平ら）
+        lines = [q for p in lines for q in split_where(p, lambda r, c: local[r, c] >= MIN_LOCAL_M)
+                 if len(q) >= max(8, int(MIN_TERRAIN_M / m_per_px))]
         strength = [round(float(np.log10(max(acc[r, c] for r, c in p) * m_per_px**2)), 1) for p in lines]
         f = to_features(lines, kind, z, x0, y0, m_per_px, strength)
         log(f"{KIND_NAMES[kind]}: {len(f)} 本")
@@ -302,7 +337,10 @@ def stand_lines(p: dict, ignore: np.ndarray | None = None, min_area_m2: float = 
         mask_small = np.isin(merged, list(small_ids))
         _, (ri, ci) = ndi.distance_transform_edt(mask_small, return_indices=True)
         merged = merged[ri, ci]
-    edges = segmentation.find_boundaries(merged, mode="inner") & (merged != 0)
+    merged = smooth_labels(merged, STAND_SMOOTH_M / m)
+    if ign.any():
+        merged[ign] = 0
+    edges =segmentation.find_boundaries(merged, mode="inner") & (merged != 0)
     edges &= ~ndi.binary_dilation(ign, iterations=3) if ign.any() else True
     edges[[0, -1], :] = False
     edges[:, [0, -1]] = False
