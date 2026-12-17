@@ -107,6 +107,12 @@
   .bnd-form .row2 { display:flex; gap:6px; }
   .bnd-form .row2 > * { flex:1; }
   .bnd-form .save:disabled { opacity:.4; cursor:default; }
+  .draw-steps { margin:0; padding-left:20px; line-height:1.6; color:#142218; }
+  .draw-steps li { margin-bottom:2px; }
+  .draw-base { display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
+  .draw-base span { width:100%; font-weight:700; color:#4B574E; margin-top:2px; }
+  .draw-base button { padding:4px 8px; font-size:12px; border:1px solid #2F6B45; background:#fff; color:#2F6B45; border-radius:4px; cursor:pointer; }
+  .draw-base button.on { background:#2F6B45; color:#fff; }
   #draw-photo { display:none; position:absolute; left:312px; top:12px; width:340px; background:#10261B; border-radius:8px; padding:6px; z-index:4; box-shadow:0 2px 8px rgba(0,0,0,.5); }
   #draw-photo.big { width:640px; }
   #draw-photo img { width:100%; display:block; border-radius:4px; }
@@ -909,7 +915,22 @@ function stopDraw() {
   showDrawPhoto(null);
 }
 
-/** 地図に手で描く。edit = { name: 直す境界のファイル名, coords } を渡すと、その形を直す */
+function overlayLayers(kind) {
+  return kind === "kozu"
+    ? map.getStyle().layers.map(l => l.id).filter(id => id.startsWith("kozu-") && /-(line|fill)$/.test(id))
+    : contLayers;
+}
+/** 描く欄の「下の地図」「重ねる」ボタンを、今の表示に合わせて光らせる */
+function syncDrawBase() {
+  const base = (document.querySelector("input[name=base]:checked") || {}).value;
+  document.querySelectorAll(".draw-base [data-base]").forEach(b => b.classList.toggle("on", b.dataset.base === base));
+  document.querySelectorAll(".draw-base [data-overlay]").forEach(b => {
+    const ids = overlayLayers(b.dataset.overlay);
+    b.classList.toggle("on", ids.some(id => map.getLayoutProperty(id, "visibility") !== "none"));
+  });
+}
+
+/** 地図に手で描く。edit ={ name: 直す境界のファイル名, coords } を渡すと、その形を直す */
 function startDraw(photoId, edit = null) {
   if (!map.getSource("draft")) {
     map.addSource("draft", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
@@ -943,14 +964,39 @@ function startDraw(photoId, edit = null) {
   const opts = fieldPhotos.map(fp => `<option value="${esc(fp.id)}" ${fp.id === photoId ? "selected" : ""}>${esc(fp["名前"])}</option>`).join("");
   document.getElementById("draw-panel").innerHTML = `<div class="bnd-form">
     <div class="head"><b>${edit ? "境界の形を直す" : "地図に手で境界を描く"}</b><button type="button" class="close" id="draw-cancel" title="やめる">×</button></div>
-    <div class="sub">境界の角を、地図の上で順に押します。最後の点と最初の点は自動でつながります。ピンクの点は、つかんで動かせます。</div>
-    <label>見ながら描く写真<select id="draw-photo-sel"><option value="">（写真を出さない）</option>${opts}</select></label>
-    <button type="button" class="act" id="draw-guess">写真の赤い線から、あたりを付ける</button>
+    <ol class="draw-steps">
+      <li><b>山の場所を出す</b>：地図をドラッグで動かし、ホイールで大きくする</li>
+      <li><b>下の地図を選ぶ</b>：境界が見つけやすいものに切りかえる（昔の写真は林の境目、公図は土地の区切り、等高線は尾根と谷）</li>
+      <li><b>境界の角を順に押す</b>：ぐるっと一周。最後の点と最初の点は自動でつながる</li>
+      <li><b>直す</b>：ピンクの点はつかんで動かせる。まちがえたら「1つ戻す」</li>
+      <li><b>「囲んで保存」</b>を押す</li>
+    </ol>
+    <div class="draw-base"><span>下の地図</span>
+      <button type="button" data-base="photo">今の写真</button><button type="button" data-base="old1974">昔の写真 1974〜78</button><button type="button" data-base="old1961">昔の写真 1961〜69</button><button type="button" data-base="std">ふつうの地図</button>
+      <span>重ねる</span><button type="button" data-overlay="kozu">公図</button><button type="button" data-overlay="cont">等高線</button></div>
+    <label>見ながら描く写真（スマホで撮った山の景色。無くても描けます）<select id="draw-photo-sel"><option value="">（写真を出さない）</option>${opts}</select></label>
+    <button type="button" class="act" id="draw-guess">写真の赤い線から、あたりを付ける（自動で点を置く）</button>
     <div id="draw-guess-msg" class="sub"></div>
     <div id="draw-count" class="sub"></div>
     <div class="row2"><button type="button" class="act" id="draw-undo">1つ戻す</button><button type="button" class="act" id="draw-clear">はじめから</button></div>
     <button type="button" class="save" id="draw-save">囲んで保存</button>
     <div class="msg" id="draw-msg"></div></div>`;
+  syncDrawBase();
+  document.querySelectorAll(".draw-base [data-base]").forEach(b => b.addEventListener("click", () => {
+    const radio = document.querySelector(`input[name=base][value="${b.dataset.base}"]`);
+    radio.checked = true; radio.dispatchEvent(new Event("change"));
+    syncDrawBase();
+  }));
+  document.querySelectorAll(".draw-base [data-overlay]").forEach(b => b.addEventListener("click", () => {
+    // 左の欄のチェックを押すと地図が公図の全体へ飛ぶので、ここでは表示だけ切りかえる
+    const kind = b.dataset.overlay;
+    const ids = overlayLayers(kind);
+    if (!ids.length) { alert(kind === "kozu" ? "まだ公図がありません。古い写真の画面の「5 地図の材料」で取り込めます。" : "まだ等高線がありません。古い写真の画面の「5 地図の材料」で作れます。"); return; }
+    const on = !ids.some(id => map.getLayoutProperty(id, "visibility") !== "none");
+    ids.forEach(id => map.setLayoutProperty(id, "visibility", on ? "visible" : "none"));
+    document.querySelectorAll(`#${kind === "kozu" ? "kozu" : "cont"}-list input`).forEach(i => (i.checked = on));
+    syncDrawBase();
+  }));
   const sel = document.getElementById("draw-photo-sel");
   const guessBtn = document.getElementById("draw-guess");
   const syncGuess = () => (guessBtn.disabled = !sel.value);

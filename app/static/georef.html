@@ -76,6 +76,12 @@
   .ref .nonum { background:#E7E3D6; border-radius:4px; padding:4px 6px; margin-top:6px; line-height:1.5; }
   .map-stake { width:16px; height:16px; border-radius:50%; background:#2FBF5A; border:3px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.6); }
   .map-stake.k-行けない { background:transparent; border:3px dashed #fff; outline:2px solid #555; }
+  .intro { background:rgba(156,196,138,.14); border-left:4px solid #9CC48A; border-radius:6px; padding:10px 12px; font-size:12px; line-height:1.7; color:#E4ECE2; }
+  .intro p { margin:4px 0 0; }
+  .intro b { color:#fff; }
+  .intro .flow { color:#9CC48A; font-weight:700; }
+  ol.ways { padding-left:18px; margin:0 0 8px; }
+  ol.ways li { margin-bottom:4px; }
   .s-sum { background:rgba(255,255,255,.08); border-radius:4px; padding:6px 8px; margin-top:6px; }
   @media (max-width: 900px) { #app { flex-direction:column; } #panel { width:100%; max-height:45%; } #views { flex-direction:column; } }
 </style>
@@ -85,15 +91,21 @@
   <aside id="panel">
     <h1>古い写真の取り込み<a href="/start">← 地図に戻る</a></h1>
     <p class="sub">青い●と緯度経度で位置を合わせ、赤い線を境界にする</p>
+    <div class="intro">
+      <b>この画面でやること</b>
+      <p>古い写真は、今の地図とくらべて<b>向きも大きさもばらばら</b>です。写真と今の地図で<b>「同じ場所」を3つ以上</b>決めると、写真をのばしたり回したりして、地図にぴったり重ねられます（これを<b>位置合わせ</b>といいます）。</p>
+      <p>重なると、写真に赤ペンで描いた境界が、<b>公図（土地の区切りと地番）</b>や<b>等高線（山の高さの線）</b>と同じ地図の上にのります。</p>
+      <p class="flow">写真を選ぶ → 目印の場所を決める → 重ねる → （ずれを直す）→ 赤い線を取り出す</p>
+    </div>
 
     <div class="step">
       <h2><span>1</span>写真を選ぶ</h2>
-      <p class="hint">スキャンやスマホで撮った写真（JPEG・PNG・PDF）。位置が分かる場所に<b>青いペン</b>で●を描き、横に緯度・経度を書いておきます。境界は<b>赤いペン</b>で囲みます。</p>
+      <p class="hint">スキャンやスマホで撮った写真（JPEG・PNG・PDF）。紙の写真に描くときは、目印にする場所（交差点・橋・家の角など）に<b>青いペン</b>で●、境界を<b>赤いペン</b>で囲みます。<b>緯度・経度は調べなくて大丈夫</b>です（手順2で、今の地図の同じ場所を押せば決まります）。</p>
       <details class="howto"><summary>写真への描き方（はじめての方へ）</summary>
         <ol>
           <li>今の地図でも写真でも分かる場所（道の交差点、橋のたもと、建物の角など）を選ぶ。</li>
           <li>その場所の<b>ちょうど真上</b>に、<b>青いペン</b>で塗りつぶした●を描く（大きさはそろえる）。</li>
-          <li>●のすぐ横に、その場所の緯度・経度を<b>青いペン</b>で書く。地理院地図などで調べた値を、●を描いた点そのものについて書く（近くの別の点の値を書くと、ずれます）。</li>
+          <li>（書かなくてもよい）●のすぐ横に、その場所の緯度・経度を<b>青いペン</b>で書く。地理院地図などで調べた値を、●を描いた点そのものについて書く（近くの別の点の値を書くと、ずれます）。</li>
           <li>●は<b>5〜6か所</b>。写真の四隅の近くと真ん中に散らす。一直線に並べない。</li>
           <li>境界は<b>赤いペン</b>で、線が切れないように囲む。名前や地番は、囲みの中か近くに赤で書く。</li>
           <li>境界の杭は、杭の場所に<b>青いペン</b>で塗りつぶした<b>▲</b>を描き、横に測った緯度・経度を書く。行けなかった杭は▲だけ（手順7）。</li>
@@ -106,8 +118,13 @@
     </div>
 
     <div class="step">
-      <h2><span>2</span>基準点（青い●）</h2>
-      <p class="hint">見つからない●は、「写真に点を足す」を押してから写真をクリック。手書きの数字を見ながら緯度・経度を入れるか、「地図で指定」で地図をクリックします。</p>
+      <h2><span>2</span>目印（青い●）の場所を決める</h2>
+      <p class="hint">「青い●を探す」を押すと、写真の●に番号が付きます（これを<b>基準点</b>といいます）。番号ごとに、今の地図の上の場所を決めます。やり方は2つ、どちらでもかまいません。</p>
+      <ol class="hint ways">
+        <li><b>地図で指定（かんたん）</b>：●の欄の「地図で指定」を押し、右の地図で<b>同じ場所</b>（交差点・橋・建物の角など）を押す。緯度・経度を書いていなくても大丈夫。</li>
+        <li><b>数字を入れる</b>：写真に書いた緯度・経度を欄に打つ。「手書きの数字を読む」で読み取りもできます（読んだ数字は、手書きと見比べて確かめる）。</li>
+      </ol>
+      <p class="hint">見つからない●は、「写真に点を足す」を押してから写真をクリックします。</p>
       <div class="row">
         <button id="detect" disabled>青い●を探す</button>
         <button id="add" disabled>写真に点を足す</button>
@@ -118,20 +135,24 @@
     </div>
 
     <div class="step">
-      <h2><span>3</span>位置合わせ</h2>
+      <h2><span>3</span>写真を地図に重ねる（位置合わせ）</h2>
       <div id="count" class="count"></div>
-      <label class="hint" style="display:block;margin:0 0 8px">緯度経度の測地系<br>
-        <select id="datum" style="width:100%;margin-top:4px">
-          <option value="jgd">今の地図（世界測地系・2002年4月以降）</option>
-          <option value="tokyo">旧日本測地系（2002年3月までの地図・資料）</option>
-        </select>
-      </label>
-      <p class="hint" style="margin-top:-4px">古い地図や資料から読んだ緯度経度は、旧日本測地系のことがあります。重ねた写真が北西〜南東に300〜400mずれていたら、こちらを試してください。「地図で指定」で決めた点は、どちらでもそのまま使います。</p>
       <div class="row">
-        <select id="method"><option value="auto">自動</option><option value="affine">アフィン（3点〜）</option><option value="projective">射影（4点〜）</option></select>
         <button id="georef" class="primary" disabled>計算して地図に重ねる</button>
       </div>
-      <label class="hint" style="display:block;margin-top:8px">写真の透明度 <input id="opacity" type="range" min="0" max="1" step="0.05" value="0.7" style="width:100%"></label>
+      <label class="hint" style="display:block;margin-top:8px">写真の透明度（左右に動かして、写真の道や川が今の地図と重なっているか見る）<input id="opacity" type="range" min="0" max="1" step="0.05" value="0.7" style="width:100%"></label>
+      <details class="howto"><summary>くわしい設定（ふつうはそのままで大丈夫）</summary>
+        <label class="hint" style="display:block;margin:6px 0 8px">重ね方<br>
+          <select id="method" style="width:100%;margin-top:4px"><option value="auto">自動（おすすめ）</option><option value="affine">のばす・回すだけ（3点から。アフィン変換）</option><option value="projective">斜めのゆがみも直す（4点から。射影変換）</option></select>
+        </label>
+        <label class="hint" style="display:block;margin:0 0 8px">緯度経度の決め方（測地系）<br>
+          <select id="datum" style="width:100%;margin-top:4px">
+            <option value="jgd">今の地図（世界測地系・2002年4月以降）</option>
+            <option value="tokyo">旧日本測地系（2002年3月までの地図・資料）</option>
+          </select>
+        </label>
+        <p class="hint" style="margin-top:-4px">古い地図や資料から読んだ緯度経度は、旧日本測地系のことがあります。重ねた写真が北西〜南東に300〜400mずれていたら、こちらを試してください。「地図で指定」で決めた点は、どちらでもそのまま使います。</p>
+      </details>
       <div id="stale">位置合わせのあとに、基準点の数字や点が変わりました。もう一度「計算して地図に重ねる」を押してください（押すまで、地図の写真と境界は前の計算のままです）。</div>
       <div id="geo-result" class="result"></div>
     </div>
@@ -157,14 +178,16 @@
 
     <div class="step">
       <h2><span>5</span>地図の材料（等高線・公図・境界の候補）</h2>
-      <p class="hint">写真の範囲に、等高線と公図がそろっているか調べます。足りなければ、ここで作れます。</p>
+      <p class="hint">写真の範囲に、等高線と公図がそろっているか調べます。足りなければ、ここで作れます。<br>
+        <b>公図</b>：法務省の地図データ。土地の区切りと地番。<b>等高線</b>：国土地理院の標高から作る、山の高さの線。<br>
+        できたものは、地図の画面の「地図の表示を切りかえる」で重ねて見られます。</p>
       <div class="row"><button id="cov" disabled>写真の範囲を調べる</button></div>
       <div id="cov-result"></div>
     </div>
 
     <div class="step">
       <h2><span>6</span>赤い線を取り出す</h2>
-      <p class="hint">赤以外のペンで描いた場合は、「ペンの色を拾う」を押してから、写真の線をクリックします。</p>
+      <p class="hint">写真に赤ペンで描いた境界を、地図の上の線にします。取り出した線は、地図の画面の「聞き取った境界」に入り、名前・地番を入れられます。<br>赤以外のペンで描いた場合は、「ペンの色を拾う」を押してから、写真の線をクリックします。</p>
       <div class="row">
         <button id="pickpen" disabled>ペンの色を拾う</button>
         <span id="pen" class="hint">標準（赤・ピンク・オレンジ）</span>
@@ -554,8 +577,8 @@ $("georef").onclick = async () => {
   checkCoverage();
 };
 function showGeoref(g) {
-  const name = { affine: "アフィン", projective: "射影" }[g.method] || g.method;
-  $("geo-result").innerHTML = `<b>${name}変換</b>（基準点 ${g.points.length}）<br>平均のずれ <b>${g.rms_m} m</b>　写真1ピクセル ≒ ${g.ground_m_per_px} m` +
+  const name = { affine: "のばす・回す（アフィン変換）", projective: "斜めのゆがみも直す（射影変換）" }[g.method] || g.method;
+  $("geo-result").innerHTML = `地図に重ねました：<b>${name}</b>（基準点 ${g.points.length}）<br>平均のずれ <b>${g.rms_m} m</b>（目印の場所と、重ねた写真の●の差。小さいほどよく合っています）<br>写真1ピクセル ≒ ${g.ground_m_per_px} m` +
     (g.datum === "tokyo" ? `<br>旧日本測地系として直して計算しました` : "") +
     (g.note ? `<br><span style="color:#C9D6C8">${esc(g.note).replace(/\n/g, "<br>")}</span>` : "");
   const coords = g.preview.base_coordinates ? shiftedCoords(offset) : g.preview.coordinates;
