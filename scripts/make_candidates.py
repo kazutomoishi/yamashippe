@@ -231,7 +231,7 @@ def fetch_photo(bbox, z: int = PHOTO_Z, session=None) -> dict:
     if count > MAX_PHOTO_TILES:
         raise ValueError("範囲が広すぎます（航空写真のタイルが多すぎます）。狭めてください。")
     ses = session or requests.Session()
-    ses.headers["User-Agent"] = "yamashirube-prototype/0.1 (local test)"
+    ses.headers["User-Agent"] = "yamashippe-prototype/0.1 (local test)"
     img = np.zeros(((ty1 - ty0 + 1) * TILE, (tx1 - tx0 + 1) * TILE, 3), dtype=np.uint8)
     got = 0
     for ty in range(ty0, ty1 + 1):
@@ -413,7 +413,7 @@ def make_candidates(bbox, name: str, kinds=("ridge", "valley", "stand"), out: st
     out.mkdir(parents=True, exist_ok=True)
     path = out / f"{name}.geojson"
     fc = {"type": "FeatureCollection", "name": name, "bbox": list(bbox),
-          "attribution": "国土地理院（標高タイル、全国最新写真（シームレス））を元にヤマシルベが推定",
+          "attribution": "国土地理院（標高タイル、全国最新写真（シームレス））を元にヤマシッペが推定",
           "note": "境界の候補です。本当の境界かどうかは、聞き取りと現地で確かめてください。", "features": feats}
     path.write_text(json.dumps(fc, ensure_ascii=False), encoding="utf-8")
     counts = {v: sum(1 for f in feats if f["properties"]["種類"] == v) for v in KIND_NAMES.values()}

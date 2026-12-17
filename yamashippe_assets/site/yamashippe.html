@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ヤマシッペ｜山の記憶を、次の世代の地図へ</title>
+<meta name="description" content="ヤマシッペは、古い航空写真に手で描いた山の境界を、今の公図と等高線の上に重ねる山林境界ツールです。森の手入れを進め、持続可能な地域づくりにつなげます。">
+<meta property="og:title" content="ヤマシッペ｜山の記憶を、次の世代の地図へ">
+<meta property="og:description" content="古い航空写真に手で描いた山の境界を、今の公図と等高線の上に重ねる山林境界ツール。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;800&family=Zen+Kaku+Gothic+New:wght@400;700;900&family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+  :root {
+    --bg: #050D08; --panel: rgba(61,255,160,0.05); --line: rgba(61,255,160,0.35);
+    --neon: #3DFFA0; --cyan: #00E5FF; --pink: #FF4D94; --sun: #FFC44D;
+    --text: #E8F7EE; --sub: #A7C7B5; --muted: #6F9A82;
+    --mono: "JetBrains Mono", "Courier New", monospace;
+    --head: 64px;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; color: var(--text); background: var(--bg);
+    font-family: "Zen Kaku Gothic New", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+    line-height: 1.8; -webkit-font-smoothing: antialiased;
+  }
+  body::before {
+    content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(ellipse at 80% 20%, rgba(255,196,77,0.07), transparent 45%),
+      radial-gradient(ellipse at 15% 85%, rgba(61,255,160,0.08), transparent 50%),
+      linear-gradient(rgba(61,255,160,0.045) 1px, transparent 1px) 0 0 / 56px 56px,
+      linear-gradient(90deg, rgba(61,255,160,0.045) 1px, transparent 1px) 0 0 / 56px 56px;
+  }
+  a { color: var(--neon); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; width: 100%; }
+
+  /* ヘッダーと切り替えメニュー */
+  header.top { position: fixed; top: 0; left: 0; right: 0; height: var(--head); z-index: 20; background: rgba(5,13,8,0.86); backdrop-filter: blur(8px); border-bottom: 1px solid rgba(61,255,160,0.15); }
+  header.top .wrap { display: flex; align-items: center; justify-content: space-between; height: 100%; }
+  .logo { font-family: "Orbitron", sans-serif; font-weight: 800; letter-spacing: 3px; color: var(--text); text-decoration: none; font-size: 18px; white-space: nowrap; }
+  .logo span { color: var(--neon); }
+  nav.tabs { display: flex; gap: 4px; }
+  nav.tabs a { color: var(--sub); text-decoration: none; font-size: 14px; padding: 7px 12px; border-radius: 999px; white-space: nowrap; }
+  nav.tabs a:hover { color: var(--neon); }
+  nav.tabs a.on { color: #04140B; background: var(--neon); font-weight: 700; }
+  @media (max-width: 900px) {
+    header.top { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(5,13,8,0.96); }
+    nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; height: 60px; background: rgba(5,13,8,0.94); border-top: 1px solid rgba(61,255,160,0.2);
+      overflow-x: auto; align-items: center; padding: 0 10px; gap: 6px; scrollbar-width: none; }
+    nav.tabs::-webkit-scrollbar { display: none; }
+    nav.tabs a { font-size: 13px; flex: none; }
+  }
+
+  /* 画面（パネル） */
+  main { position: relative; z-index: 1; padding-top: var(--head); }
+  .panel { min-height: calc(100vh - var(--head)); display: flex; flex-direction: column; justify-content: center; padding: 24px 0 18px; }
+  .js .panel { display: none; }
+  .js .panel.on { display: flex; animation: fadein .45s ease; }
+  @keyframes fadein { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @media (max-width: 900px) { .panel { padding-bottom: 84px; } }
+  .panel .inner { flex: 1; display: flex; flex-direction: column; justify-content: center; }
+
+  .label { font-family: var(--mono); color: var(--neon); font-size: 13px; letter-spacing: 3px; margin: 0 0 6px; }
+  h2 { font-size: clamp(24px, 3.2vw, 34px); line-height: 1.4; margin: 0 0 10px; }
+  .intro { color: var(--sub); max-width: 46em; margin: 0 0 26px; }
+  .btn { display: inline-block; padding: 12px 24px; border-radius: 999px; font-weight: 700; text-decoration: none; font-size: 15px; border: 0; cursor: pointer; font-family: inherit; }
+  .btn.main { background: var(--neon); color: #04140B; box-shadow: 0 0 24px rgba(61,255,160,0.45); }
+  .btn.ghost { border: 1px solid var(--line); color: var(--text); background: transparent; }
+
+  /* 前へ・次へ */
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 20px; }
+  .pager .pg { color: var(--sub); text-decoration: none; font-size: 14px; border: 1px solid rgba(61,255,160,0.25); padding: 8px 16px; border-radius: 999px; white-space: nowrap; }
+  .pager .pg.next { color: var(--neon); border-color: var(--line); }
+  .pager .dots { display: flex; gap: 6px; }
+  .pager .dots i { width: 7px; height: 7px; border-radius: 50%; background: rgba(61,255,160,0.25); }
+  .pager .dots i.on { background: var(--neon); }
+  .no-js-hide { }
+
+  /* トップ */
+  .hero { display: grid; grid-template-columns: 1.05fr 1fr; gap: 28px; align-items: center; }
+  @media (max-width: 900px) { .hero { grid-template-columns: 1fr; } .hero svg { max-height: 300px; } }
+  .eyebrow { font-family: var(--mono); color: var(--neon); letter-spacing: 3px; font-size: 13px; margin: 0 0 10px; }
+  .wordmark { font-family: "Orbitron", sans-serif; font-weight: 800; font-size: clamp(42px, 7vw, 82px); line-height: 1.02; letter-spacing: 5px; margin: 0; text-shadow: 0 0 26px rgba(61,255,160,0.55); }
+  .kana { color: var(--sub); letter-spacing: 10px; font-weight: 700; font-size: 17px; margin: 8px 0 14px; }
+  .tagline { font-size: clamp(26px, 3.8vw, 40px); font-weight: 900; line-height: 1.35; margin: 0 0 14px;
+    background: linear-gradient(90deg, var(--neon), #9BE8C0 45%, var(--sun)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .lead { color: var(--sub); font-size: 16px; margin: 0 0 22px; max-width: 34em; }
+  .btns { display: flex; gap: 12px; flex-wrap: wrap; }
+  .sdg-strip { display: flex; gap: 6px; align-items: center; margin-top: 22px; flex-wrap: wrap; font-size: 13px; color: var(--sub); }
+  .sdg-strip b { display: inline-block; min-width: 30px; text-align: center; border-radius: 4px; color: #fff; font-size: 13px; padding: 2px 6px; }
+  .hero svg { width: 100%; height: auto; display: block; max-height: 62vh; }
+
+  /* 困りごと */
+  .problems { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  @media (max-width: 860px) { .problems { grid-template-columns: 1fr; } }
+  .problem { border-left: 3px solid var(--pink); background: rgba(255,77,148,0.05); padding: 20px 22px; border-radius: 0 10px 10px 0; }
+  .problem h3 { margin: 0 0 6px; font-size: 18px; }
+  .problem p { margin: 0; color: var(--sub); font-size: 15px; }
+
+  /* 切り替えボタン（しくみ・使用例） */
+  .sw-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
+  .sw-tab { font-family: inherit; font-size: 15px; font-weight: 700; color: var(--sub); background: var(--panel); border: 1px solid rgba(61,255,160,0.25); border-radius: 999px; padding: 8px 18px; cursor: pointer; }
+  .sw-tab .n { font-family: var(--mono); font-size: 12px; margin-right: 8px; color: var(--neon); }
+  .sw-tab.on { background: var(--neon); color: #04140B; border-color: var(--neon); }
+  .sw-tab.on .n { color: #04140B; }
+  .js .sw-item { display: none; }
+  .js .sw-item.on { display: grid; animation: fadein .35s ease; }
+
+  /* しくみ */
+  .step-view { grid-template-columns: 1.15fr 1fr; gap: 32px; align-items: center; }
+  @media (max-width: 860px) { .step-view { grid-template-columns: 1fr; gap: 16px; } }
+  .fig-wrap .fig { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid rgba(61,255,160,0.3); background: #06140D; box-shadow: 0 0 30px rgba(61,255,160,0.12); max-height: 56vh; }
+  .step-text .no { font-family: var(--mono); color: var(--neon); font-size: 13px; letter-spacing: 2px; }
+  .step-text h3 { font-size: clamp(26px, 3vw, 34px); margin: 4px 0 10px; }
+  .step-text .main { font-size: 17px; margin: 0 0 12px; }
+  .step-text .tip { font-size: 15px; color: var(--sub); margin: 0; padding: 12px 16px; border-left: 3px solid var(--neon); background: var(--panel); border-radius: 0 8px 8px 0; }
+
+  /* 使用例 */
+  .note { font-size: 13px; color: var(--muted); margin: -18px 0 16px; }
+  .case { grid-template-columns: 280px 1fr; border: 1px solid rgba(61,255,160,0.22); border-radius: 14px; overflow: hidden; background: rgba(10,33,22,0.6); }
+  @media (max-width: 860px) { .case { grid-template-columns: 1fr; } }
+  .case .head { padding: 24px; background: linear-gradient(160deg, rgba(61,255,160,0.12), rgba(61,255,160,0.02)); border-right: 1px solid rgba(61,255,160,0.18); }
+  @media (max-width: 860px) { .case .head { border-right: none; border-bottom: 1px solid rgba(61,255,160,0.18); } }
+  .case .tag { font-family: var(--mono); font-size: 12px; letter-spacing: 2px; color: var(--neon); }
+  .case h3 { margin: 8px 0 10px; font-size: 21px; line-height: 1.5; }
+  .case .who-line { margin: 0; color: var(--sub); font-size: 14px; }
+  .case .body { padding: 20px 24px; }
+  .flow { list-style: none; margin: 0 0 14px; padding: 0; display: grid; gap: 9px; }
+  .flow li { position: relative; padding-left: 34px; font-size: 15px; }
+  .flow li::before { content: attr(data-n); position: absolute; left: 0; top: 2px; width: 22px; height: 22px; border-radius: 50%; border: 1px solid var(--neon); color: var(--neon); font-family: var(--mono); font-size: 12px; line-height: 20px; text-align: center; }
+  .result { margin: 0; padding: 12px 16px; border-left: 3px solid var(--sun); background: rgba(255,196,77,0.07); border-radius: 0 8px 8px 0; font-size: 15px; }
+  .result b { color: var(--sun); }
+
+  /* SDGs */
+  .chain { display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; margin-bottom: 16px; }
+  @media (max-width: 860px) { .chain { grid-template-columns: 1fr 1fr; gap: 10px; } }
+  .chain .c { position: relative; padding: 16px 18px; background: var(--panel); border: 1px solid rgba(61,255,160,0.28); border-radius: 12px; margin-right: 26px; }
+  @media (max-width: 860px) { .chain .c { margin-right: 0; } }
+  .chain .c::after { content: "→"; position: absolute; right: -22px; top: 50%; transform: translateY(-50%); color: var(--neon); font-size: 18px; }
+  .chain .c:last-child { margin-right: 0; border-color: rgba(255,196,77,0.6); background: rgba(255,196,77,0.07); }
+  .chain .c:last-child::after { content: none; }
+  @media (max-width: 860px) { .chain .c::after { content: none; } }
+  .chain .k { font-family: var(--mono); font-size: 12px; color: var(--neon); letter-spacing: 2px; }
+  .chain .c:last-child .k { color: var(--sun); }
+  .chain h3 { margin: 2px 0 4px; font-size: 17px; }
+  .chain p { margin: 0; font-size: 13.5px; color: var(--sub); line-height: 1.6; }
+  .goals { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  @media (max-width: 760px) { .goals { grid-template-columns: 1fr; } }
+  .goal { display: grid; grid-template-columns: 64px 1fr; gap: 14px; align-items: center; padding: 12px 14px; border-radius: 12px; background: rgba(10,33,22,0.6); border: 1px solid rgba(61,255,160,0.16); }
+  .goal .badge { width: 64px; height: 64px; border-radius: 8px; color: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
+  .goal .badge span { font-size: 11px; font-weight: 700; }
+  .goal .badge b { font-family: "Orbitron", sans-serif; font-size: 26px; }
+  .goal h3 { margin: 0 0 2px; font-size: 16px; }
+  .goal p { margin: 0; font-size: 13.5px; color: var(--sub); line-height: 1.6; }
+  .sdg-note { font-size: 12px; color: var(--muted); margin: 12px 0 0; }
+
+  /* 特長 */
+  .features { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 760px) { .features { grid-template-columns: 1fr; } }
+  .feature { display: grid; grid-template-columns: 48px 1fr; gap: 14px; padding: 20px; border: 1px solid rgba(61,255,160,0.18); border-radius: 12px; background: rgba(10,33,22,0.55); }
+  .feature .num { font-family: "Orbitron", sans-serif; font-weight: 800; font-size: 26px; color: var(--neon); line-height: 1.2; }
+  .feature h3 { margin: 0 0 4px; font-size: 18px; }
+  .feature p { margin: 0; color: var(--sub); font-size: 14.5px; }
+  .feature.secure .num { color: var(--cyan); }
+  .who { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 22px; }
+  .who span { border: 1px solid var(--line); border-radius: 999px; padding: 7px 16px; font-size: 14px; background: var(--panel); }
+
+  /* お問い合わせ */
+  .contact-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: stretch; }
+  @media (max-width: 860px) { .contact-grid { grid-template-columns: 1fr; } }
+  .quote { font-size: clamp(21px, 2.6vw, 28px); font-weight: 900; line-height: 1.6; margin: 0 0 14px; }
+  .quote em { font-style: normal; color: var(--neon); }
+  .maker p.body { color: var(--sub); margin: 0 0 10px; font-size: 15px; }
+  .cta-box { border: 1px solid rgba(255,196,77,0.55); border-radius: 16px; padding: 30px; background: linear-gradient(135deg, rgba(255,196,77,0.08), rgba(61,255,160,0.06)); }
+  .cta-box .status { display: inline-block; font-family: var(--mono); font-size: 12px; letter-spacing: 2px; color: #241500; background: var(--sun); padding: 4px 12px; border-radius: 999px; margin-bottom: 10px; }
+  .cta-box p { color: var(--sub); margin: 0 0 18px; font-size: 15px; }
+  footer.small { margin-top: 26px; color: var(--muted); font-size: 12.5px; }
+  footer.small p { margin: 2px 0; }
+</style>
+</head>
+<body>
+<script>document.documentElement.classList.add("js");</script>
+
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="#top" data-target="top">YAMA<span>SHIPPE</span></a>
+    <nav class="tabs" aria-label="画面の切り替え"><a href="#top" data-target="top">トップ</a><a href="#problem" data-target="problem">困りごと</a><a href="#how" data-target="how">しくみ</a><a href="#cases" data-target="cases">使用例</a><a href="#sdgs" data-target="sdgs">SDGs</a><a href="#features" data-target="features">特長</a><a href="#contact" data-target="contact">お問い合わせ</a></nav>
+  </div>
+</header>
+
+<main>
+  <section class="panel" id="top" data-title="トップ">
+    <div class="wrap inner">
+      <div class="hero">
+        <div>
+          <p class="eyebrow">SMART FORESTRY × AI × SDGs</p>
+          <h1 class="wordmark">YAMA<br>SHIPPE</h1>
+          <p class="kana">ヤマシッペ ― 山、知っぺ</p>
+          <p class="tagline">山の記憶を、<br>次の世代の地図へ。</p>
+          <p class="lead">持ち主が覚えている山の境を、古い航空写真に手で描くだけ。今の公図と等高線の上に自動で重ね、森の手入れと、持続可能な地域づくりにつなげます。</p>
+          <div class="btns">
+            <a class="btn main" href="#how" data-target="how">しくみを見る</a>
+            <a class="btn ghost" href="#contact" data-target="contact">モニターに申し込む</a>
+          </div>
+          <div class="sdg-strip">SDGs：<b style="background:#56C02B">15</b><b style="background:#3F7E44">13</b><b style="background:#FD9D24">11</b><b style="background:#19486A">17</b></div>
+        </div>
+        <svg viewBox="0 0 860 820" role="img" aria-label="光る線で描いた山とスギの木。斜面に桃色の境界が光り、上空のドローンが光の帯で山を測っているイメージ">
+        <defs>
+          <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+          <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="22"/></filter>
+          <linearGradient id="scan" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3DFFA0" stop-opacity="0.55"/><stop offset="1" stop-color="#3DFFA0" stop-opacity="0.03"/></linearGradient>
+          <linearGradient id="hill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1B5A3A"/><stop offset="1" stop-color="#0A2416"/></linearGradient>
+        </defs>
+        <ellipse cx="430" cy="700" rx="400" ry="90" fill="#3DFFA0" opacity="0.16" filter="url(#soft)"/>
+        <g stroke="#3DFFA0" stroke-opacity="0.22" stroke-width="1.5" fill="none">
+          <path d="M40 700 L 430 560 L 820 700 L 430 840 Z"/><path d="M137 735 L 527 595"/><path d="M235 770 L 625 630"/><path d="M332 805 L 722 665"/><path d="M137 665 L 527 805"/><path d="M235 630 L 625 770"/><path d="M332 595 L 722 735"/>
+        </g>
+        <g stroke="#3DFFA0" stroke-width="2" fill="url(#hill)">
+          <ellipse cx="430" cy="660" rx="360" ry="120" stroke-opacity="0.55"/>
+          <ellipse cx="440" cy="600" rx="312" ry="104" stroke-opacity="0.6"/>
+          <ellipse cx="452" cy="540" rx="266" ry="89" stroke-opacity="0.65"/>
+          <ellipse cx="462" cy="480" rx="222" ry="74" stroke-opacity="0.7"/>
+          <ellipse cx="470" cy="420" rx="178" ry="60" stroke-opacity="0.75"/>
+          <ellipse cx="476" cy="362" rx="134" ry="45" stroke-opacity="0.8"/>
+          <ellipse cx="480" cy="308" rx="90" ry="30" stroke-opacity="0.9"/>
+          <ellipse cx="482" cy="262" rx="46" ry="16"/>
+        </g>
+        <path d="M482 246 C 470 330, 430 420, 360 520 C 320 580, 300 640, 290 700" fill="none" stroke="#FFB347" stroke-width="3" stroke-dasharray="10 8" opacity="0.9"/>
+        <path d="M330 470 C 380 440, 470 448, 520 480 C 560 506, 552 556, 508 578 C 450 604, 360 598, 320 560 C 292 532, 296 492, 330 470 Z" fill="#FF4D94" fill-opacity="0.22" stroke="#FF4D94" stroke-width="5" stroke-linejoin="round" filter="url(#glow)"/>
+        <polygon points="640,118 600,128 360,500 540,560" fill="url(#scan)"/>
+        <g filter="url(#glow)">
+          <rect x="604" y="100" width="44" height="18" rx="6" fill="#0A2116" stroke="#3DFFA0" stroke-width="2.5"/>
+          <path d="M600 104 L 578 92 M652 104 L 674 92 M600 114 L 578 126 M652 114 L 674 126" stroke="#3DFFA0" stroke-width="2.5"/>
+          <ellipse cx="572" cy="90" rx="18" ry="4" fill="none" stroke="#3DFFA0" stroke-width="2"/><ellipse cx="680" cy="90" rx="18" ry="4" fill="none" stroke="#3DFFA0" stroke-width="2"/>
+          <ellipse cx="572" cy="128" rx="18" ry="4" fill="none" stroke="#3DFFA0" stroke-width="2"/><ellipse cx="680" cy="128" rx="18" ry="4" fill="none" stroke="#3DFFA0" stroke-width="2"/>
+          <circle cx="626" cy="122" r="4" fill="#00E5FF"/>
+        </g>
+        <g fill="#0B2A1A" stroke="#3DFFA0" stroke-width="2" stroke-linejoin="round" filter="url(#glow)">
+          <path d="M150 640 L 170 586 L 190 640 Z M156 612 L 170 568 L 184 612 Z"/><path d="M170 640 v 12"/>
+          <path d="M230 600 L 252 540 L 274 600 Z M237 570 L 252 522 L 267 570 Z"/><path d="M252 600 v 12"/>
+          <path d="M600 610 L 622 552 L 644 610 Z M607 582 L 622 534 L 637 582 Z"/><path d="M622 610 v 12"/>
+          <path d="M680 650 L 700 596 L 720 650 Z M686 622 L 700 578 L 714 622 Z"/><path d="M700 650 v 12"/>
+          <path d="M560 470 L 578 420 L 596 470 Z M566 446 L 578 406 L 590 446 Z"/><path d="M578 470 v 10"/>
+          <path d="M300 430 L 318 380 L 336 430 Z M306 406 L 318 366 L 330 406 Z"/><path d="M318 430 v 10"/>
+          <path d="M410 360 L 426 316 L 442 360 Z M415 338 L 426 302 L 437 338 Z"/><path d="M426 360 v 10"/>
+          <path d="M530 340 L 545 300 L 560 340 Z M535 320 L 545 288 L 555 320 Z"/><path d="M545 340 v 9"/>
+          <path d="M470 690 L 492 630 L 514 690 Z M477 660 L 492 612 L 507 660 Z"/><path d="M492 690 v 12"/>
+          <path d="M380 660 L 400 606 L 420 660 Z M386 632 L 400 588 L 414 632 Z"/><path d="M400 660 v 12"/>
+        </g>
+        <g filter="url(#glow)">
+          <path d="M330 470 v -46" stroke="#00E5FF" stroke-width="2.5"/><circle cx="330" cy="420" r="8" fill="#00E5FF"/>
+          <path d="M520 480 v -46" stroke="#00E5FF" stroke-width="2.5"/><circle cx="520" cy="430" r="8" fill="#00E5FF"/>
+          <path d="M508 578 v -46" stroke="#00E5FF" stroke-width="2.5"/><circle cx="508" cy="528" r="8" fill="#00E5FF"/>
+          <path d="M320 560 v -46" stroke="#00E5FF" stroke-width="2.5"/><circle cx="320" cy="510" r="8" fill="#00E5FF"/>
+        </g>
+      </svg>
+      </div>
+      <div class="pager"><span></span><div class="dots"><i class="on"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><a class="pg next" href="#problem" data-target="problem">困りごと →</a></div>
+    </div>
+  </section>
+
+  <section class="panel" id="problem" data-title="困りごと">
+    <div class="wrap inner">
+      <p class="label">PROBLEM</p>
+      <h2>「うちの山は、どこからどこまで？」</h2>
+      <p class="intro">山の境界は、昔は持ち主どうしの記憶と、現地の目印で伝えられてきました。その記憶が、いま失われつつあります。境界が分からない山は、手入れも進みません。</p>
+      <div class="problems">
+        <div class="problem"><h3>境界を知る人がいなくなる</h3><p>相続や高齢化で、山に入ったことのない持ち主が増えています。境界を覚えている人に聞けるのは、今のうちです。</p></div>
+        <div class="problem"><h3>公図だけでは、山の中で分からない</h3><p>公図は線だけの地図です。木が茂った山の中で、その線がどこを通るのかは分かりにくいものです。</p></div>
+        <div class="problem"><h3>確かめるのに手間がかかる</h3><p>境界の確認には、現地での立ち会いや、昔の資料との照らし合わせが必要で、時間と人手がかかります。</p></div>
+      </div>
+      <div class="pager"><a class="pg prev" href="#top" data-target="top">← トップ</a><div class="dots"><i class=""></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><a class="pg next" href="#how" data-target="how">しくみ →</a></div>
+    </div>
+  </section>
+
+  <section class="panel" id="how" data-title="しくみ">
+    <div class="wrap inner">
+      <p class="label">HOW IT WORKS</p>
+      <h2>描いて、重ねる。4つのステップ</h2>
+      <div class="switch">
+        <div class="sw-tabs"><button type="button" class="sw-tab on" data-i="0"><span class="n">01</span>書く</button><button type="button" class="sw-tab" data-i="1"><span class="n">02</span>読む</button><button type="button" class="sw-tab" data-i="2"><span class="n">03</span>合わせる</button><button type="button" class="sw-tab" data-i="3"><span class="n">04</span>重ねる</button></div>
+        
+<div class="sw-item step-view on" data-i="0">
+  <div class="fig-wrap"><svg class="fig" viewBox="0 0 240 160" role="img" aria-label="古い航空写真に、青い丸と緯度経度、赤いペンの囲みを描いた様子">
+<defs><linearGradient id="s1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A89A74"/><stop offset="1" stop-color="#7C6F50"/></linearGradient></defs>
+<rect x="8" y="8" width="224" height="144" rx="4" fill="url(#s1)"/>
+<g transform="translate(8 8) scale(0.933 0.9)"><g opacity="1" transform="translate(0 0)"><ellipse cx="60" cy="45" rx="55" ry="30" fill="#55613F" opacity="0.6"/><ellipse cx="175" cy="40" rx="60" ry="32" fill="#4B5737" opacity="0.6"/><ellipse cx="150" cy="125" rx="75" ry="30" fill="#55613F" opacity="0.55"/><path d="M0 100 C 60 88, 110 110, 240 78" fill="none" stroke="#D9CCA8" stroke-width="5" opacity="0.75"/></g></g>
+<path d="M92 58 C 112 46, 146 50, 152 68 C 160 88, 150 106, 128 110 C 104 114, 86 104, 82 88 C 78 74, 78 64, 92 58 Z" fill="none" stroke="#E8202F" stroke-width="3.5" stroke-linecap="round"/>
+<text x="104" y="86" font-size="11" fill="#E8202F" font-family="sans-serif" font-weight="700">持ち主A</text>
+<circle cx="34" cy="32" r="6" fill="#1F5FD1"/>
+<text x="44" y="30" font-size="9" fill="#1F5FD1" font-family="monospace" font-weight="700">36.6974</text><text x="44" y="41" font-size="9" fill="#1F5FD1" font-family="monospace" font-weight="700">140.6713</text>
+<circle cx="200" cy="128" r="6" fill="#1F5FD1"/>
+<text x="150" y="126" font-size="9" fill="#1F5FD1" font-family="monospace" font-weight="700">36.6944</text><text x="150" y="137" font-size="9" fill="#1F5FD1" font-family="monospace" font-weight="700">140.6767</text>
+<g transform="translate(196 20) rotate(35)"><rect x="0" y="0" width="8" height="40" rx="2" fill="#3DFFA0"/><path d="M0 40 L 4 50 L 8 40 Z" fill="#E8F7EE"/></g>
+</svg></div>
+  <div class="step-text">
+    <div class="no">STEP 01</div>
+    <h3>書く</h3>
+    <p class="main">古い航空写真に、位置の分かる所へ<b>青い●</b>と緯度経度を書きます。境界は<b>赤いペン</b>で囲み、名前や地番も書き添えます。</p>
+    <p class="tip">橋のたもと、道の分かれ目など、今の地図でも分かる場所を5〜6か所選ぶのがコツです。</p>
+  </div>
+</div>
+<div class="sw-item step-view" data-i="1">
+  <div class="fig-wrap"><svg class="fig" viewBox="0 0 240 160" role="img" aria-label="見つけた青い丸の切り抜きと、読み取った緯度経度が黄色い欄に入る画面">
+<rect x="8" y="8" width="224" height="144" rx="4" fill="#0B1F15"/>
+<rect x="16" y="18" width="92" height="58" rx="3" fill="#8E8160"/>
+<circle cx="30" cy="40" r="6" fill="#1F5FD1"/><circle cx="30" cy="40" r="11" fill="none" stroke="#FFD400" stroke-width="2"/>
+<text x="42" y="38" font-size="9" fill="#1F5FD1" font-family="monospace" font-weight="700">36.6974</text><text x="42" y="50" font-size="9" fill="#1F5FD1" font-family="monospace" font-weight="700">140.6713</text>
+<text x="18" y="92" font-size="9" fill="#9CC4AE" font-family="sans-serif">読み取り：36.6974 140.6713</text>
+<path d="M112 46 h12" stroke="#3DFFA0" stroke-width="2"/><path d="M122 42 l 5 4 l -5 4 Z" fill="#3DFFA0"/>
+<text x="134" y="28" font-size="9" fill="#9CC4AE" font-family="sans-serif">緯度</text>
+<rect x="134" y="32" width="90" height="18" rx="3" fill="#FFF6C8" stroke="#D9B300"/>
+<text x="140" y="45" font-size="10" fill="#142218" font-family="monospace" font-weight="700">36.6974</text>
+<text x="134" y="64" font-size="9" fill="#9CC4AE" font-family="sans-serif">経度</text>
+<rect x="134" y="68" width="90" height="18" rx="3" fill="#FFF6C8" stroke="#D9B300"/>
+<text x="140" y="81" font-size="10" fill="#142218" font-family="monospace" font-weight="700">140.6713</text>
+<rect x="16" y="104" width="208" height="38" rx="4" fill="rgba(255,214,0,0.10)" stroke="#D9B300"/>
+<text x="24" y="120" font-size="9.5" fill="#FFE27A" font-family="sans-serif" font-weight="700">読み取った数字を入れました。</text>
+<text x="24" y="134" font-size="9.5" fill="#E8F7EE" font-family="sans-serif">黄色の欄は、手書きと見比べて確認。</text>
+</svg></div>
+  <div class="step-text">
+    <div class="no">STEP 02</div>
+    <h3>読む</h3>
+    <p class="main">写真を取り込むと、青い●と赤い線を自動で見つけ、手書きの数字や名前を読み取ります。</p>
+    <p class="tip">読み取った数字は黄色い欄に入ります。手書きと見比べて確かめるだけです。読み取りはパソコンの中だけで行います。</p>
+  </div>
+</div>
+<div class="sw-item step-view" data-i="2">
+  <div class="fig-wrap"><svg class="fig" viewBox="0 0 240 160" role="img" aria-label="古い写真が、基準点を手がかりに今の地図の上へ重なる様子">
+<defs><linearGradient id="s3" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#A89A74"/><stop offset="1" stop-color="#7C6F50"/></linearGradient></defs>
+<rect x="8" y="8" width="224" height="144" rx="4" fill="#DDE6D8"/>
+<g stroke="#FFFFFF" stroke-width="5" fill="none"><path d="M8 110 C 70 96, 120 120, 232 84"/><path d="M118 8 C 124 60, 110 110, 130 152"/></g>
+<g stroke="#B9C7B3" stroke-width="1" fill="none"><path d="M20 20 h60 v40 h-60 z"/><path d="M150 30 h70 v50 h-70 z"/><path d="M30 120 h70 v26 h-70 z"/></g>
+<g transform="translate(44 26) rotate(-6 76 52)" opacity="0.78">
+<rect x="0" y="0" width="152" height="104" rx="2" fill="url(#s3)" stroke="#E8F7EE" stroke-width="1.5"/>
+<g transform="scale(0.63 0.65)"><g opacity="1" transform="translate(0 0)"><ellipse cx="60" cy="45" rx="55" ry="30" fill="#55613F" opacity="0.6"/><ellipse cx="175" cy="40" rx="60" ry="32" fill="#4B5737" opacity="0.6"/><ellipse cx="150" cy="125" rx="75" ry="30" fill="#55613F" opacity="0.55"/><path d="M0 100 C 60 88, 110 110, 240 78" fill="none" stroke="#D9CCA8" stroke-width="5" opacity="0.75"/></g></g>
+<path d="M60 36 C 74 28, 96 30, 100 42 C 106 56, 98 68, 84 70 C 68 72, 56 66, 54 56 C 51 46, 52 40, 60 36 Z" fill="none" stroke="#E8202F" stroke-width="2.5"/>
+<circle cx="14" cy="14" r="5" fill="#1F5FD1"/><circle cx="140" cy="92" r="5" fill="#1F5FD1"/><circle cx="138" cy="12" r="5" fill="#1F5FD1"/>
+</g>
+<g fill="#00B8D9"><circle cx="58" cy="44" r="5"/><circle cx="190" cy="118" r="5"/><circle cx="183" cy="35" r="5"/></g>
+<g stroke="#00B8D9" stroke-width="1.5" stroke-dasharray="3 2"><path d="M58 44 v-14"/><path d="M190 118 v-14"/><path d="M183 35 v-14"/></g>
+<rect x="150" y="128" width="76" height="18" rx="9" fill="#0B1F15"/><text x="158" y="140" font-size="9" fill="#3DFFA0" font-family="sans-serif" font-weight="700">← ↑ ↓ → 微調整</text>
+</svg></div>
+  <div class="step-text">
+    <div class="no">STEP 03</div>
+    <h3>合わせる</h3>
+    <p class="main">目印をもとに、写真を今の地図にぴったり合わせます。</p>
+    <p class="tip">書き間違いの数字があれば「この点の経度がおかしい」と教えてくれます。昔の資料に多い旧日本測地系にも対応し、矢印で微調整もできます。</p>
+  </div>
+</div>
+<div class="sw-item step-view" data-i="3">
+  <div class="fig-wrap"><svg class="fig" viewBox="0 0 240 160" role="img" aria-label="公図と等高線の上に、桃色の境界と尾根の候補線、持ち主と地番の札が重なった地図">
+<rect x="8" y="8" width="224" height="144" rx="4" fill="#F3F0E6"/>
+<g fill="none" stroke="#C99A6B" stroke-width="1"><path d="M8 40 C 70 26, 140 54, 232 30"/><path d="M8 62 C 72 48, 142 78, 232 52"/><path d="M8 84 C 74 70, 144 100, 232 76" stroke-width="2"/><path d="M8 106 C 76 92, 146 122, 232 98"/><path d="M8 128 C 78 114, 148 144, 232 120"/></g>
+<g fill="none" stroke="#5E6A60" stroke-width="1.3"><path d="M8 30 L 80 22 L 88 80 L 8 92 Z"/><path d="M80 22 L 160 30 L 152 84 L 88 80 Z"/><path d="M160 30 L 232 24 L 232 88 L 152 84 Z"/><path d="M8 92 L 88 80 L 96 152 L 8 152 Z"/><path d="M88 80 L 152 84 L 168 152 L 96 152 Z"/><path d="M152 84 L 232 88 L 232 152 L 168 152 Z"/></g>
+<path d="M150 8 C 140 50, 120 90, 96 152" fill="none" stroke="#FF8C00" stroke-width="2" stroke-dasharray="5 4"/>
+<path d="M96 58 C 112 46, 146 50, 152 68 C 160 88, 150 106, 128 110 C 104 114, 86 104, 82 88 C 78 74, 80 64, 96 58 Z" fill="#FF3D7A" fill-opacity="0.28" stroke="#FF3D7A" stroke-width="3"/>
+<rect x="88" y="72" width="70" height="16" rx="3" fill="#FF3D7A"/><text x="94" y="84" font-size="9.5" fill="#FFFFFF" font-family="sans-serif" font-weight="700">持ち主A 123-4</text>
+<rect x="103" y="90" width="40" height="13" rx="2" fill="#1F5F8B"/><text x="107" y="100" font-size="8.5" fill="#FFFFFF" font-family="sans-serif">確認済み</text>
+<text x="156" y="20" font-size="8.5" fill="#B5630A" font-family="sans-serif" font-weight="700">尾根の候補</text>
+</svg></div>
+  <div class="step-text">
+    <div class="no">STEP 04</div>
+    <h3>重ねる</h3>
+    <p class="main">今の公図と等高線の上に、境界を重ねて表示します。</p>
+    <p class="tip">重なる筆の地番が候補に出ます。持ち主の名前・地番と、聞き取りの状態（聞き取り中・確認済み・同意済み）を記録できます。尾根・谷などの境界の候補も表示できます。</p>
+  </div>
+</div>
+      </div>
+      <div class="pager"><a class="pg prev" href="#problem" data-target="problem">← 困りごと</a><div class="dots"><i class=""></i><i class=""></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i></div><a class="pg next" href="#cases" data-target="cases">使用例 →</a></div>
+    </div>
+  </section>
+
+  <section class="panel" id="cases" data-title="使用例">
+    <div class="wrap inner">
+      <p class="label">USE CASES</p>
+      <h2>こんな場面で使えます</h2>
+      <p class="intro">よくある3つの場面で、流れを追ってみます。</p>
+      <p class="note">※ 使い方のイメージです。実在の事例ではありません。</p>
+      <div class="switch">
+        <div class="sw-tabs"><button type="button" class="sw-tab on" data-i="0"><span class="n">CASE 01</span>相続</button><button type="button" class="sw-tab" data-i="1"><span class="n">CASE 02</span>境の話し合い</button><button type="button" class="sw-tab" data-i="2"><span class="n">CASE 03</span>森林組合・事業体</button></div>
+        
+<div class="sw-item case on" data-i="0">
+  <div class="head"><div class="tag">CASE 01｜相続</div><h3>相続した山の境を、<br>父の記憶から残す</h3><p class="who-line">山を相続することになったが、自分は一度も山に入ったことがない。</p></div>
+  <div class="body">
+    <ol class="flow"><li data-n="1">実家に残っていた昔の航空写真を、スマホで撮るかスキャンする。</li><li data-n="2">高齢の父に見てもらい、「うちの山はここからここまで」を<b>赤いペン</b>で囲んでもらう。橋や道の分かれ目に<b>青い●</b>と緯度経度を書く。</li><li data-n="3">ヤマシッペに取り込むと、手書きの数字を読み取り、今の地図に位置を合わせる。</li><li data-n="4">境界が<b>今の公図</b>の上に重なり、重なる筆の<b>地番</b>が候補に出る。父の名前と地番を記録しておく。</li></ol>
+    <p class="result">記憶が<b>地図のデータ</b>として残り、山に入ったことがなくても「どこが自分の山か」を説明できるようになる。</p>
+  </div>
+</div>
+<div class="sw-item case" data-i="1">
+  <div class="head"><div class="tag">CASE 02｜境の話し合い</div><h3>隣の山の持ち主と、<br>境を話し合う</h3><p class="who-line">お互いの記憶する境が、少し食い違っているかもしれない。</p></div>
+  <div class="body">
+    <ol class="flow"><li data-n="1">同じ場所の昔の航空写真を2枚用意し、自分と隣の持ち主に、それぞれ境を描いてもらう。</li><li data-n="2">2枚とも取り込むと、2人の境界が<b>同じ地図の上</b>に重なって表示される。</li><li data-n="3">食い違う所を、<b>等高線</b>や<b>尾根・沢の候補線</b>と見比べる。「尾根で分けていたはず」という話が、地図を前にしてできる。</li><li data-n="4">話がまとまった境界は、状態を「確認済み」「同意済み」に進めて記録する。</li></ol>
+    <p class="result">山に入る前に、<b>どこを確かめればよいか</b>が絞り込める。現地での立ち会いが短く、話もしやすくなる。</p>
+  </div>
+</div>
+<div class="sw-item case" data-i="2">
+  <div class="head"><div class="tag">CASE 03｜森林組合・事業体</div><h3>まとめて施業する前に、<br>境の目星をつける</h3><p class="who-line">ひとつの谷に、持ち主が何人もいる。全員の山の範囲をつかみたい。</p></div>
+  <div class="body">
+    <ol class="flow"><li data-n="1">集会や訪問のときに、昔の航空写真を持ち主それぞれに見せ、自分の山を囲んでもらう。</li><li data-n="2">取り込んだ境界が、持ち主ごとに地図の上に並ぶ。名前・地番・状態は地図の上で入力できる。</li><li data-n="3">まだ聞けていない所や、境がはっきりしない所が、地図で一目で分かる。</li><li data-n="4">聞き取りの進み具合を「聞き取り中・確認済み・同意済み」で管理し、次に誰に聞くかを決める。</li></ol>
+    <p class="result">谷全体の<b>持ち主の分布</b>と<b>聞き取りの進み具合</b>が見え、計画づくりの最初の一歩が早くなる。</p>
+  </div>
+</div>
+      </div>
+      <div class="pager"><a class="pg prev" href="#how" data-target="how">← しくみ</a><div class="dots"><i class=""></i><i class=""></i><i class=""></i><i class="on"></i><i class=""></i><i class=""></i><i class=""></i></div><a class="pg next" href="#sdgs" data-target="sdgs">SDGs →</a></div>
+    </div>
+  </section>
+
+  <section class="panel" id="sdgs" data-title="SDGs">
+    <div class="wrap inner">
+      <p class="label">SDGs</p>
+      <h2>山の境界から、持続可能な地域へ</h2>
+      <p class="intro">境界が分からないことは、森が手入れされないまま放置される原因の一つです。ヤマシッペは、その最初の一歩を手助けします。</p>
+      <div class="chain">
+        <div class="c"><div class="k">01</div><h3>境界が分かる</h3><p>持ち主の記憶を、地図に残す</p></div>
+        <div class="c"><div class="k">02</div><h3>手入れが進む</h3><p>間伐・植え替え・集約化の計画が立てやすくなる</p></div>
+        <div class="c"><div class="k">03</div><h3>森の働きが戻る</h3><p>二酸化炭素の吸収、水源、土砂災害の防止</p></div>
+        <div class="c"><div class="k">04</div><h3>次の世代へ</h3><p>豊かな山と、その記録を引き継ぐ</p></div>
+      </div>
+      <div class="goals">
+<div class="goal">
+  <div class="badge" style="background:#56C02B"><span>目標</span><b>15</b></div>
+  <div><h3>陸の豊かさも守ろう</h3><p>境界が分かることで、放置されていた森の手入れ（間伐・植え替え）を始めやすくなります。</p></div>
+</div>
+<div class="goal">
+  <div class="badge" style="background:#3F7E44"><span>目標</span><b>13</b></div>
+  <div><h3>気候変動に具体的な対策を</h3><p>手入れされた森は、二酸化炭素をよく吸収します。森の整備は、気候変動対策の一つです。</p></div>
+</div>
+<div class="goal">
+  <div class="badge" style="background:#FD9D24"><span>目標</span><b>11</b></div>
+  <div><h3>住み続けられるまちづくりを</h3><p>手入れの行き届いた山は、土砂災害を防ぎ、水源を守る働きを取り戻します。</p></div>
+</div>
+<div class="goal">
+  <div class="badge" style="background:#19486A"><span>目標</span><b>17</b></div>
+  <div><h3>パートナーシップで目標を達成しよう</h3><p>持ち主・森林組合・自治体が、同じ地図を見ながら話し合えるようにします。</p></div>
+</div></div>
+      <p class="sdg-note">※ ヤマシッペがめざす方向と、関わりの深い SDGs の目標です。</p>
+      <div class="pager"><a class="pg prev" href="#cases" data-target="cases">← 使用例</a><div class="dots"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="on"></i><i class=""></i><i class=""></i></div><a class="pg next" href="#features" data-target="features">特長 →</a></div>
+    </div>
+  </section>
+
+  <section class="panel" id="features" data-title="特長">
+    <div class="wrap inner">
+      <p class="label">FEATURES</p>
+      <h2>ヤマシッペの特長</h2>
+      <div class="features">
+        <div class="feature"><div class="num">01</div><div><h3>手で描くだけ</h3><p>パソコンの難しい操作は不要。持ち主さんに写真へ描いてもらうだけで、記憶をそのまま地図にできます。</p></div></div>
+        <div class="feature"><div class="num">02</div><div><h3>AIが読み取って重ねる</h3><p>手書きの緯度経度を読み取り、位置合わせまで自動。昔の資料に多い「旧日本測地系」の数字にも対応します。</p></div></div>
+        <div class="feature"><div class="num">03</div><div><h3>境界の手がかりを推定</h3><p>山の境は、尾根や沢、林の種類が変わる所に引かれていることが多いもの。地形と航空写真から「境になりやすい所」を示します。</p></div></div>
+        <div class="feature secure"><div class="num">04</div><div><h3>大切な情報は手元で</h3><p>手書きの読み取りはパソコンの中だけで行い、外部には送りません。持ち主の名前や地番を安心して扱えます。</p></div></div>
+      </div>
+      <div class="who"><span>山林を相続した方</span><span>山の境界をはっきりさせたい所有者の方</span><span>森林組合・林業事業体の方</span><span>集約化や施業の計画を立てる方</span><span>自治体の森林・地籍の担当の方</span></div>
+      <div class="pager"><a class="pg prev" href="#sdgs" data-target="sdgs">← SDGs</a><div class="dots"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="on"></i><i class=""></i></div><a class="pg next" href="#contact" data-target="contact">お問い合わせ →</a></div>
+    </div>
+  </section>
+
+  <section class="panel" id="contact" data-title="お問い合わせ">
+    <div class="wrap inner">
+      <p class="label">CONTACT</p>
+      <div class="contact-grid">
+        <div class="maker">
+          <p class="quote">自分の山の境が分からない。<br>その困りごとから、<em>ヤマシッペ</em>は生まれました。</p>
+          <p class="body">ヤマシッペをつくっているのは、茨城で山林を持つ兼業林家です。境界の確認に苦労した経験から、「持ち主の記憶が残っているうちに、地図に残したい」と考えて開発を始めました。</p>
+          <p class="body">国土地理院の航空写真・標高データと、法務省の登記所備付地図データ（公図）という公開データを使い、現場で本当に使える道具を目指しています。</p>
+        </div>
+        <div class="cta-box">
+          <div class="status">NOW IN PROTOTYPE</div>
+          <h2>ただいま試作中。<br>モニターを募集しています</h2>
+          <p>お手持ちの古い航空写真で、実際に試してみたい方を募集しています。ご意見をいただきながら、使いやすい道具に育てていきます。</p>
+          <a class="btn main mail-btn" href="#contact" data-u="ishikazutomo" data-d="yahoo.co.jp">メールで問い合わせる</a>
+          <noscript><p>メール：ishikazutomo ＠ yahoo.co.jp（＠を半角にしてお送りください）</p></noscript>
+        </div>
+      </div>
+      <footer class="small">
+        <p>ヤマシッペ（試作版）｜運営：【お名前・屋号】</p>
+        <p>使用データ：国土地理院（地理院タイル・標高タイル）、法務省 登記所備付地図データ（G空間情報センター）｜画面のイラストはイメージです。</p>
+      </footer>
+      <div class="pager"><a class="pg prev" href="#features" data-target="features">← 特長</a><div class="dots"><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class=""></i><i class="on"></i></div><span></span></div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  var panels = Array.prototype.slice.call(document.querySelectorAll(".panel"));
+  var ids = panels.map(function (p) { return p.id; });
+  function show(id, push) {
+    if (ids.indexOf(id) < 0) id = "top";
+    panels.forEach(function (p) { p.classList.toggle("on", p.id === id); });
+    document.querySelectorAll("nav.tabs a").forEach(function (a) { a.classList.toggle("on", a.dataset.target === id); });
+    var cur = document.querySelector('nav.tabs a[data-target="' + id + '"]');
+    if (cur && cur.scrollIntoView && window.innerWidth <= 900) cur.scrollIntoView({ inline: "center", block: "nearest" });
+    window.scrollTo(0, 0);
+    if (push) { try { history.pushState(null, "", "#" + id); } catch (e) { location.hash = id; } }
+  }
+  // 問い合わせのメール（迷惑メール対策として、押したときにアドレスを組み立てる）
+  document.querySelectorAll(".mail-btn").forEach(function (m) {
+    m.addEventListener("click", function (e) {
+      e.preventDefault();
+      location.href = "mailto:" + m.dataset.u + "@" + m.dataset.d + "?subject=" + encodeURIComponent("ヤマシッペについて");
+    });
+  });
+  document.addEventListener("click", function (e) {
+    var a = e.target.closest("[data-target]");
+    if (!a) return;
+    e.preventDefault();
+    show(a.dataset.target, true);
+  });
+  window.addEventListener("popstate", function () { show(location.hash.slice(1), false); });
+  document.addEventListener("keydown", function (e) {
+    if (e.target.closest("input, textarea")) return;
+    var i = ids.indexOf((document.querySelector(".panel.on") || panels[0]).id);
+    if (e.key === "ArrowRight" && i < ids.length - 1) show(ids[i + 1], true);
+    if (e.key === "ArrowLeft" && i > 0) show(ids[i - 1], true);
+  });
+  // しくみ・使用例の中の切り替え
+  document.querySelectorAll(".switch").forEach(function (sw) {
+    var tabs = sw.querySelectorAll(".sw-tab"), items = sw.querySelectorAll(".sw-item");
+    tabs.forEach(function (t) {
+      t.addEventListener("click", function () {
+        var i = t.dataset.i;
+        tabs.forEach(function (x) { x.classList.toggle("on", x.dataset.i === i); });
+        items.forEach(function (x) { x.classList.toggle("on", x.dataset.i === i); });
+      });
+    });
+  });
+  show(location.hash.slice(1), false);
+})();
+</script>
+</body>
+</html>

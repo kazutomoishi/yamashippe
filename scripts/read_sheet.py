@@ -77,7 +77,7 @@ def read_qr(page_bgr: np.ndarray, sheet: dict | None, px_per_mm: float) -> str |
         for f in (1, 2, 3, 4):
             target = img if f == 1 else cv2.resize(img, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
             text = det.detectAndDecode(target)[0]
-            if text.startswith("YAMASHIRUBE:"):
+            if text.startswith(("YAMASHIPPE:", "YAMASHIRUBE:")):  # 旧名で印刷した用紙も読む
                 return text.split(":", 1)[1]
     return None
 

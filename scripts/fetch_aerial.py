@@ -100,7 +100,7 @@ def main() -> int:
 
     mosaic = Image.new("RGB", ((tx1 - tx0 + 1) * TILE, (ty1 - ty0 + 1) * TILE), (255, 255, 255))
     session = requests.Session()
-    session.headers["User-Agent"] = "yamashirube-prototype/0.1 (local test)"
+    session.headers["User-Agent"] = "yamashippe-prototype/0.1 (local test)"
     missing = 0
     for ty in range(ty0, ty1 + 1):
         for tx in range(tx0, tx1 + 1):

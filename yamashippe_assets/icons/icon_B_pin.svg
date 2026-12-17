@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="ヤマシッペ アイコン案B 地図のピン">
+<rect x="32" y="32" width="448" height="448" rx="100" fill="#E3EFE2"/>
+<g transform="translate(32 32)">
+<path d="M224 392 C 224 392, 96 262, 96 176 C 96 104, 153 52, 224 52 C 295 52, 352 104, 352 176 C 352 262, 224 392, 224 392 Z" fill="#2E6B45"/>
+<circle cx="224" cy="176" r="96" fill="#F5F7F2"/>
+<path d="M136 226 L 186 150 L 214 186 L 252 124 L 312 226 Z" fill="#2E6B45"/>
+<path d="M232 156 L 252 124 L 272 156 Z" fill="#F5F7F2"/>
+<path d="M170 210 C 186 186, 222 182, 246 196 C 262 206, 258 224, 240 228 L 176 228 C 164 226, 162 218, 170 210 Z" fill="none" stroke="#E0306F" stroke-width="7" stroke-dasharray="14 9" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="224" cy="392" r="10" fill="#1F4A30"/>
+</g>
+</svg>

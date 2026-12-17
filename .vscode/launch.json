@@ -2,7 +2,7 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "ヤマシルベ：サーバーを起動",
+      "name": "ヤマシッペ：サーバーを起動",
       "type": "debugpy",
       "request": "launch",
       "module": "uvicorn",

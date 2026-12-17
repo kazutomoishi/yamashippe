@@ -2,7 +2,7 @@
 
   coverage()     写真の範囲に、等高線と公図があるか。公図が無ければ何市か（国土地理院の住所検索）
   make_contours() 等高線をその場で作る（scripts/fetch_contours.py と同じ処理）
-  make_kozu()     data/raw に置いた法務省の zip を変換し、写真の範囲だけ切り出す
+  make_kozu()     data/raw に置いた法務省の zip（または変換済みの GeoJSON）を変換し、写真の範囲だけ切り出す
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ DATA = ROOT / "data"
 RAW = DATA / "raw"
 KOZU = DATA / "kozu"
 CONTOURS = DATA / "contours"
-UA = {"User-Agent": "yamashirube-prototype/0.1 (local test)"}
+UA = {"User-Agent": "yamashippe-prototype/0.1 (local test)"}
 REVERSE = "https://mreversegeocoder.gsi.go.jp/reverse-geocoder/LonLatToAddress"
 MUNI_JS = "https://maps.gsi.go.jp/js/muni.js"
 G_SEARCH = "https://www.geospatial.jp/ckan/dataset?q="
@@ -187,8 +187,49 @@ def find_zip(code: str) -> Path | None:
     return zips[-1] if zips else None
 
 
+def find_geojson(code: str) -> Path | None:
+    """data/raw に置いた、その市の変換済みの公図（「08214_高萩市_公共座標9系_筆R_2026.geojson」の形）。"""
+    files = sorted(RAW.glob(f"{code}_*.geojson"), key=lambda p: p.stat().st_mtime) if RAW.exists() else []
+    return files[-1] if files else None
+
+
+def find_source(code: str) -> Path | None:
+    """その市の公図のもと（zip、変換済みの GeoJSON、すでに作った .fgb のどれか）。"""
+    fgb = RAW / f"{code}.fgb"
+    return find_zip(code) or find_geojson(code) or (fgb if fgb.exists() else None)
+
+
+# 変換済みの GeoJSON と、python -m mojxml の出力とで、項目の名前がちがうものをそろえる
+RENAME = {"ID": "筆ID", "市区町村C": "市区町村コード"}
+FIELDS = ["筆ID", "地図名", "市区町村コード", "市区町村名", "座標系", "測地系判別", "大字コード", "丁目コード", "小字コード",
+          "予備コード", "大字名", "丁目名", "小字名", "予備名", "地番", "筆界未定構成筆", "精度区分", "座標値種別"]
+
+
+def geojson_to_fgb(src: Path, dst: Path, log=print) -> int:
+    """変換済みの公図 GeoJSON（緯度・経度）を、日立市と同じ形の .fgb にする（範囲で速く取り出せる）。"""
+    import fiona
+    fc = json.loads(src.read_text(encoding="utf-8"))
+    crs = ((fc.get("crs") or {}).get("properties") or {}).get("name", "CRS84")
+    if not ("CRS84" in crs or "4326" in crs or "6668" in crs):
+        raise ValueError(f"{src.name} は緯度・経度ではない座標（{crs}）で書かれています。緯度・経度の版をダウンロードしてください")
+    schema = {"geometry": "Unknown", "properties": {k: "str" for k in FIELDS}}
+    tmp = dst.with_suffix(".tmp.fgb")
+    n = 0
+    with fiona.open(tmp, "w", driver="FlatGeobuf", crs="EPSG:4326", schema=schema) as out:
+        for f in fc.get("features", []):
+            if not f.get("geometry"):
+                continue
+            props = {RENAME.get(k, k): v for k, v in (f.get("properties") or {}).items()}
+            out.write({"type": "Feature", "geometry": f["geometry"],
+                       "properties": {k: None if props.get(k) is None else str(props[k]) for k in FIELDS}})
+            n += 1
+    tmp.replace(dst)
+    log(f"{src.name} を {dst.name} に変換しました（{n} 筆）")
+    return n
+
+
 def muni_advice(m: dict, pid: str) -> dict:
-    z = find_zip(m["code"])
+    z = find_source(m["code"])
     city = m["name"].split(" ")[-1]
     return {
         **m,
@@ -238,12 +279,14 @@ def make_kozu(pid: str, code: str) -> dict:
     """data/raw の zip を市全体のデータに変換し（初回だけ。数分かかる）、写真の範囲を切り出す。"""
     if not CODE.match(code):
         raise ValueError("市区町村コードが正しくありません")
-    z = find_zip(code)
+    z = find_source(code)
     if not z:
         raise FileNotFoundError(f"data/raw に {code}-…zip がありません。ダウンロードして data/raw に移してください")
     fgb = RAW / f"{code}.fgb"
     logs: list[str] = []
-    if not fgb.exists() or fgb.stat().st_mtime < z.stat().st_mtime:
+    if z.suffix == ".geojson" and (not fgb.exists() or fgb.stat().st_mtime < z.stat().st_mtime):
+        geojson_to_fgb(z, fgb, log=logs.append)
+    elif z.suffix == ".zip" and (not fgb.exists() or fgb.stat().st_mtime < z.stat().st_mtime):
         logs.append(f"{z.name} を変換しています（市全体なので数分かかります）")
         p = subprocess.run([sys.executable, "-m", "mojxml", str(fgb), str(z)],
                            capture_output=True, text=True, encoding="utf-8", errors="replace")

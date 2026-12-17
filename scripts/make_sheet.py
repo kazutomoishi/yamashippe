@@ -165,7 +165,7 @@ def main() -> int:
     font = register_font()
     pdf_path = out / f"{sheet_id}.pdf"
     c = canvas.Canvas(str(pdf_path), pagesize=(PAGE_W * mm, PAGE_H * mm))
-    c.setTitle(f"ヤマシルベ 聞き取り用紙 {sheet_id}")
+    c.setTitle(f"ヤマシッペ 聞き取り用紙 {sheet_id}")
     Y = lambda y_mm, h_mm=0.0: (PAGE_H - y_mm - h_mm) * mm  # 上からのmm → reportlabのy
 
     # 写真
@@ -215,7 +215,7 @@ def main() -> int:
     # 見出しとQRコード
     qr_size = 18.0
     qr_x = PAGE_W - MARGIN - MARKER - 4 - qr_size
-    c.drawImage(qr_png(f"YAMASHIRUBE:{sheet_id}"), qr_x * mm, Y(MARGIN, qr_size), qr_size * mm, qr_size * mm)
+    c.drawImage(qr_png(f"YAMASHIPPE:{sheet_id}"), qr_x * mm, Y(MARGIN, qr_size), qr_size * mm, qr_size * mm)
     c.setFillColor(black)
     c.setFont(font, 15)
     c.drawString((MARGIN + MARKER + 6) * mm, Y(18.5), args.title or "山林の境界 聞き取り用紙")

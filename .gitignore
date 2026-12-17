@@ -13,3 +13,10 @@ data/oldphotos/
 !data/kozu/.gitkeep
 data/candidates/
 data/teacher/
+data/stakes/
+data/_test/
+data/tiles/
+data/fieldphotos/
+data/_*/
+*.lnk
+data/desktop.log

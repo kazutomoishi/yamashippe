@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ヤマシルベ 試作版</title>
+<link rel="icon" href="/static/favicon.png">
+<title>ヤマシッペ 試作版</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
@@ -60,31 +61,111 @@
   .cands .sub { width:100%; }
   .bnd-form .chip { display:inline-flex; gap:4px; align-items:baseline; padding:4px 8px; font-size:13px; border:1px solid #C9A800; background:#FFF8CC; border-radius:999px; cursor:pointer; }
   .bnd-form .chip small { color:#6B5A00; font-size:11px; }
+  /* 境界の杭 */
+  button.wide { width:100%; margin:6px 0 0; padding:8px; font-size:14px; font-weight:700; background:#2F6B45; color:#fff; border:0; border-radius:4px; cursor:pointer; }
+  button.wide.sub-btn { font-weight:400; font-size:12px; background:#2F4B3A; border:1px solid #4B6B57; }
+  #stake-sum:not(.empty) { font-size:12px; line-height:1.7; color:#F3F0E6; background:#1C3A2A; border-radius:6px; padding:8px 10px; }
+  #stake-sum b { font-size:15px; }
+  .stake-row { display:flex; gap:6px; align-items:baseline; font-size:13px; padding:5px 0; border-bottom:1px solid #2A4535; cursor:pointer; }
+  .stake-row:hover { color:#fff; }
+  .stake-row .d { margin-left:auto; white-space:nowrap; font-weight:700; }
+  .stake-row small { color:#9CC48A; font-size:11px; }
+  #stake-panel:empty { display:none; }
+  #stake-panel { margin-top:12px; background:#F3F0E6; color:#142218; border-radius:8px; padding:12px; }
+  .bnd-form fieldset { border:1px solid #C9C3B2; border-radius:4px; padding:6px 8px; margin:0; display:flex; flex-direction:column; gap:2px; }
+  .bnd-form fieldset label { flex-direction:row; align-items:center; font-size:13px; cursor:pointer; }
+  .bnd-form .way { display:flex; flex-direction:column; gap:8px; }
+  .bnd-form .act { padding:8px; font-size:14px; border:1px solid #2F6B45; background:#fff; color:#2F6B45; border-radius:4px; cursor:pointer; }
+  .bnd-form .danger { margin-top:4px; padding:6px; font-size:12px; border:1px solid #B5534A; background:transparent; color:#B5534A; border-radius:4px; cursor:pointer; }
+  .bnd-form .warn { color:#B5534A; }
+  .stake-pin { width:16px; height:16px; border-radius:50%; border:3px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.6); cursor:pointer; }
+  .stake-pin.k-GPS { background:#2FBF5A; } .stake-pin.k-数字 { background:#1E90FF; } .stake-pin.k-写真 { background:#9B59D0; }
+  .stake-pin.k-行けない { background:transparent; border:3px dashed #fff; outline:2px solid #555; }
+  .stake-pin.k-new { background:#FF3D7A; }
+  .stake-tag { position:absolute; left:14px; top:-4px; background:rgba(16,38,27,.85); color:#fff; font-size:11px; padding:1px 5px; border-radius:3px; white-space:nowrap; pointer-events:none; }
+  #map.picking { cursor:crosshair; }
+  #map.picking .maplibregl-canvas-container.maplibregl-interactive { cursor:crosshair; }
+  #pick-tip { display:none; position:absolute; left:50%; top:12px; transform:translateX(-50%); background:#FF3D7A; color:#fff; font-size:14px; font-weight:700; padding:8px 14px; border-radius:6px; z-index:5; }
+  /* よく使う操作（左の欄のいちばん上） */
+  .quick { display:flex; flex-direction:column; gap:6px; margin:0 0 8px; }
+  .q-btn { display:flex; align-items:center; gap:8px; width:100%; padding:9px 10px; font-size:14px; font-family:inherit; text-align:left; text-decoration:none;
+    color:#F3F0E6; background:#1C3A2A; border:1px solid #4B6B57; border-radius:6px; cursor:pointer; }
+  .q-btn:hover { border-color:#9CC48A; background:#24493A; }
+  .q-btn.q-main { justify-content:center; font-weight:700; background:#2F6B45; border-color:#2F6B45; }
+  .q-n { flex:none; width:22px; height:22px; line-height:22px; text-align:center; border-radius:50%; background:#9CC48A; color:#10261B; font-weight:700; font-size:13px; }
+  details.group { margin:18px 0 0; border-top:1px solid #2A4535; padding-top:10px; }
+  details.group > summary { cursor:pointer; color:#9CC48A; font-size:14px; font-weight:700; padding:4px 0; }
+  details.group > summary small { display:block; font-weight:400; font-size:11px; color:#C9D6C8; margin:2px 0 0 16px; }
+  #panel::-webkit-scrollbar { width:14px; }
+  #panel::-webkit-scrollbar-thumb { background:#4B6B57; border-radius:7px; border:3px solid #10261B; }
+  #panel::-webkit-scrollbar-track { background:#10261B; }
+  .flash { animation: flash 1.2s ease-out; }
+  @keyframes flash { from { background:#9CC48A; } to { background:transparent; } }
+  /* 地図に手で境界を描く */
+  #draw-panel:empty { display:none; }
+  #draw-panel { margin-top:12px; background:#F3F0E6; color:#142218; border-radius:8px; padding:12px; }
+  .bnd-form .row2 { display:flex; gap:6px; }
+  .bnd-form .row2 > * { flex:1; }
+  .bnd-form .save:disabled { opacity:.4; cursor:default; }
+  #draw-photo { display:none; position:absolute; left:312px; top:12px; width:340px; background:#10261B; border-radius:8px; padding:6px; z-index:4; box-shadow:0 2px 8px rgba(0,0,0,.5); }
+  #draw-photo.big { width:640px; }
+  #draw-photo img { width:100%; display:block; border-radius:4px; }
+  #draw-photo .bar { display:flex; gap:6px; align-items:center; color:#F3F0E6; font-size:12px; padding:0 2px 6px; }
+  #draw-photo .bar button { background:#2F4B3A; color:#F3F0E6; border:1px solid #4B6B57; border-radius:3px; font-size:12px; cursor:pointer; padding:2px 8px; }
+  #draw-photo .bar button:first-of-type { margin-left:auto; }
   @media (max-width: 700px) { #app { flex-direction:column; } #panel { width:100%; max-height:40%; } }
 </style>
 </head>
 <body>
 <div id="app">
   <aside id="panel">
-    <h1>ヤマシルベ</h1>
-    <p class="sub">試作版・ローカル確認用</p>
-    <a href="/georef" style="display:block;margin:-6px 0 12px;color:#9CC48A;font-size:13px">＋ 古い航空写真から取り込む →</a>
+    <h1>ヤマシッペ</h1>
+    <p class="sub">山の境界を、昔の写真と今の地図で確かめる（試作版）</p>
 
+    <div class="quick">
+      <button type="button" id="q-home" class="q-btn q-main">📍 記録した場所へ移動</button>
+      <a href="/georef?v=3" class="q-btn"><span class="q-n">1</span>古い航空写真を取り込む</a>
+      <button type="button" id="q-draw" class="q-btn"><span class="q-n">2</span>地図に境界を描く</button>
+      <button type="button" id="q-stake" class="q-btn"><span class="q-n">3</span>杭を記録して、ずれを見る</button>
+      <button type="button" id="q-phone" class="q-btn"><span class="q-n">4</span>スマホで使う</button>
+    </div>
+
+    <h2 id="sec-bnd">聞き取った境界</h2>
+    <div id="bnd-list" class="empty">まだありません。「1 古い航空写真を取り込む」か「2 地図に境界を描く」で作ります。</div>
+    <div id="bnd-panel"></div>
+    <button type="button" id="draw-add" class="wide">＋ 地図に手で描く</button>
+    <div id="draw-panel"></div>
+
+    <h2 id="sec-stake">境界の杭（ずれを確かめる）</h2>
+    <div id="stake-sum" class="empty">まだありません。杭の場所を記録すると、描いた境界との「ずれ（m）」が出ます。</div>
+    <div id="stake-list"></div>
+    <button type="button" id="stake-add" class="wide">＋ 杭を記録する</button>
+    <button type="button" id="stake-csv" class="wide sub-btn" style="display:none">表に書き出す（CSV・Excelで開けます）</button>
+    <div id="stake-panel"></div>
+
+    <h2>山の景色の写真（スマホから）</h2>
+    <div id="fp-list" class="empty">まだありません。スマホの「写真 → ② 山の景色を撮る」で撮った写真がここに出ます。</div>
+
+    <details id="sec-view" class="group"><summary>地図の表示を切りかえる<small>背景（昔の写真）・等高線・公図・境界の候補</small></summary>
     <h2>背景</h2>
     <label><input type="radio" name="base" value="photo" checked> 最新の航空写真</label>
     <label><input type="radio" name="base" value="std"> 標準地図</label>
     <label><input type="radio" name="base" value="pale"> 淡色地図</label>
+    <label><input type="radio" name="base" value="old1974"> 1974〜78年の航空写真</label>
+    <label><input type="radio" name="base" value="old1961"> 1961〜69年の航空写真</label>
     <label><input type="radio" name="base" value="none"> なし（白）</label>
 
+    <div id="aerial-box" style="display:none">
     <h2>保存した航空写真</h2>
-    <div id="aerial-list" class="empty">data/aerial に画像がありません。scripts/fetch_aerial.py で取得してください。</div>
+    <div id="aerial-list" class="empty"></div>
     <label style="display:block">透明度 <input id="aerial-opacity" type="range" min="0" max="1" step="0.05" value="1"></label>
+    </div>
 
     <h2>等高線</h2>
-    <div id="cont-list" class="empty">data/contours にありません。scripts/fetch_contours.py で作ってください。</div>
+    <div id="cont-list" class="empty">まだありません。古い写真を取り込むと、「5 地図の材料」で作れます。</div>
 
     <h2>公図</h2>
-    <div id="kozu-list" class="empty">data/kozu に GeoJSON がありません。</div>
+    <div id="kozu-list" class="empty">まだありません。古い写真を取り込むと、「5 地図の材料」で取り込めます。</div>
 
     <h2>境界の候補</h2>
     <div id="cand-list" class="empty">まだありません。古い写真の画面の「5 地図の材料」で作れます。</div>
@@ -94,33 +175,41 @@
       <label style="display:inline-flex;padding:2px 0"><input type="checkbox" class="cand-kind" value="林相の境目" checked><span style="color:#FFD400">━ ━</span> 林相の境目</label><br>
       聞き取りの手がかりです。本当の境界かは、人が確かめます。</div>
 
-    <h2>聞き取った境界</h2>
-    <div id="bnd-list" class="empty">まだありません。scripts/read_sheet.py で用紙を読み取ってください。</div>
-    <div id="bnd-panel"></div>
+    </details>
+
+    <details id="phone" class="group"><summary>スマホ（アンドロイド）で使う<small>はじめの準備と、つなぎ方</small></summary>
+      <div id="phone-body" style="font-size:12px;color:#C9D6C8;line-height:1.7">調べています…</div></details>
   </aside>
   <div id="map"></div>
 </div>
 <div id="status">緯度・経度</div>
+<div id="pick-tip">杭の場所を地図で押してください</div>
+<div id="draw-photo"><div class="bar"><span id="draw-photo-name"></span><button type="button" id="draw-photo-size">大きく</button><button type="button" id="draw-photo-hide">隠す</button></div><img alt="見ながら描く写真"></div>
 
 <script>
-const GSI = "https://cyberjapandata.gsi.go.jp/xyz";
+// 地図タイルは、このPCのサーバーを通して取る（一度取ったものは data/tiles に残り、ネットが無くても見られる）
+const TILE = l => `${location.origin}/tiles/${l}/{z}/{x}/{y}`;
 const ATTR = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">国土地理院</a>';
 
 const map = new maplibregl.Map({
   container: "map",
-  center: [139.7, 36.5],
-  zoom: 8,
+  center: [140.68, 36.74],  // 茨城県北部（日立・高萩・北茨城のあたり）
+  zoom: 11,
   style: {
     version: 8,
     sources: {
-      photo: { type: "raster", tiles: [`${GSI}/seamlessphoto/{z}/{x}/{y}.jpg`], tileSize: 256, maxzoom: 18, attribution: ATTR },
-      std:   { type: "raster", tiles: [`${GSI}/std/{z}/{x}/{y}.png`], tileSize: 256, maxzoom: 18, attribution: ATTR },
-      pale:  { type: "raster", tiles: [`${GSI}/pale/{z}/{x}/{y}.png`], tileSize: 256, maxzoom: 18, attribution: ATTR },
+      photo: { type: "raster", tiles: [TILE("photo")], tileSize: 256, maxzoom: 18, attribution: ATTR },
+      std:   { type: "raster", tiles: [TILE("std")], tileSize: 256, maxzoom: 18, attribution: ATTR },
+      pale:  { type: "raster", tiles: [TILE("pale")], tileSize: 256, maxzoom: 18, attribution: ATTR },
+      old1974: { type: "raster", tiles: [TILE("1974")], tileSize: 256, maxzoom: 17, attribution: ATTR },
+      old1961: { type: "raster", tiles: [TILE("1961")], tileSize: 256, maxzoom: 17, attribution: ATTR },
     },
     layers: [
       { id: "photo", type: "raster", source: "photo" },
       { id: "std", type: "raster", source: "std", layout: { visibility: "none" } },
       { id: "pale", type: "raster", source: "pale", layout: { visibility: "none" } },
+      { id: "old1974", type: "raster", source: "old1974", layout: { visibility: "none" } },
+      { id: "old1961", type: "raster", source: "old1961", layout: { visibility: "none" } },
     ],
   },
 });
@@ -128,10 +217,10 @@ map.addControl(new maplibregl.NavigationControl(), "top-right");
 map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
 
 document.querySelectorAll('input[name=base]').forEach(el => el.addEventListener("change", () => {
-  ["photo", "std", "pale"].forEach(b => map.setLayoutProperty(b, "visibility", el.value === b ? "visible" : "none"));
+  ["photo", "std", "pale", "old1974", "old1961"].forEach(b => map.setLayoutProperty(b, "visibility", el.value === b ? "visible" : "none"));
   // 「なし（白）」のときは背景を白に。公図の線は黒にして見やすく
   document.getElementById("map").style.background = "#FFFFFF";
-  const dark = el.value === "photo";
+  const dark = ["photo", "old1974", "old1961"].includes(el.value);
   map.getStyle().layers.filter(l => l.id.startsWith("kozu-") && l.id.endsWith("-line"))
     .forEach(l => { map.setPaintProperty(l.id, "line-color", dark ? "#FFFFFF" : "#555555"); map.setPaintProperty(l.id, "line-width", dark ? 1.5 : 1); });
   map.getStyle().layers.filter(l => l.id.startsWith("cont-"))
@@ -173,7 +262,7 @@ async function loadLayers() {
   if (data.statuses) statuses = data.statuses;
 
   const aerialBox = document.getElementById("aerial-list");
-  if (aerial.length) aerialBox.textContent = "";
+  if (aerial.length) { aerialBox.textContent = ""; document.getElementById("aerial-box").style.display = ""; }
   aerial.forEach(a => {
     const id = `aerial-${a.name}`;
     map.addSource(id, { type: "image", url: a.url, coordinates: a.coordinates });
@@ -198,7 +287,7 @@ async function loadLayers() {
     map.addLayer({ id: `${id}-major`, type: "line", source: id, filter: ["==", ["get", "種類"], "計曲線"],
       paint: { "line-color": "#F2C48D", "line-width": 1.8 } });
     contLayers.push(`${id}-minor`, `${id}-major`);
-    const input = checkbox(contBox, `${c.name}（${gj.interval_m ?? "?"}m間隔）`, on => {
+    const input = checkbox(contBox, `${c.title || c.name}（${gj.interval_m ?? "?"}m間隔）`, on => {
       [`${id}-minor`, `${id}-major`].forEach(l => map.setLayoutProperty(l, "visibility", on ? "visible" : "none"));
     });
     input.checked = true;
@@ -214,7 +303,7 @@ async function loadLayers() {
       "line-color": ["match", ["get", "種類"], "尾根", "#FF8C00", "谷", "#1E90FF", "#FFD400"],
       "line-width": 2.5, "line-dasharray": [2, 1.5] } });
     const n = k => gj.features.filter(f => f.properties["種類"] === k).length;
-    const title = c.name.startsWith("photo-") ? `古い写真の範囲 ${c.name.slice(6)}` : c.name;
+    const title = c.title || c.name;
     checkbox(candBox, `${title}（尾根 ${n("尾根")}・谷 ${n("谷")}・林相 ${n("林相の境目")}）`, on =>
       map.setLayoutProperty(id, "visibility", on ? "visible" : "none"));
   }
@@ -236,6 +325,7 @@ async function loadLayers() {
     map.addLayer({ id: `${id}-line`, type: "line", source: id, paint: { "line-color": "#FFFFFF", "line-width": 1.5 } });
     map.addLayer({ id: `${id}-fill`, type: "fill", source: id, paint: { "fill-color": "#FFFFFF", "fill-opacity": 0.05 } });
     map.on("click", `${id}-fill`, e => {
+      if (picking || drawing) return;
       if (bndFillLayers.length && map.queryRenderedFeatures(e.point, { layers: bndFillLayers }).length) return;
       const props = e.features[0].properties;
       const keys = ["地番", "大字名", "小字名", "座標系", "精度区分", "筆ID"];
@@ -292,19 +382,21 @@ async function loadLayers() {
     map.addLayer({ id: `${id}-fill`, type: "fill", source: id, paint: { "fill-color": "#FF3D7A", "fill-opacity": 0.25 } });
     map.addLayer({ id: `${id}-line`, type: "line", source: id, paint: { "line-color": "#FF3D7A", "line-width": 3 } });
     bndFillLayers.push(`${id}-fill`);
+    if (b.latest) (gj.features || []).forEach(f => bndFeatures.push({ file: b.name, f }));
 
     // 多角形ごとに、真ん中へ名前・地番の札を置く
     const labels = gj.features.map(f => {
       const el = document.createElement("div");
       el.className = "bnd-label";
       const marker = new maplibregl.Marker({ element: el }).setLngLat(centerOf(f)).addTo(map);
-      el.addEventListener("click", ev => { ev.stopPropagation(); openForm(b.name, f, centerOf(f)); });
+      el.addEventListener("click", ev => { ev.stopPropagation(); if (picking || drawing) return; openForm(b.name, f, centerOf(f)); });
       renderLabel(el, f.properties);
       return { f, el, marker };
     });
     labelsByFile[b.name] = labels;
 
     map.on("click", `${id}-fill`, e => {
+      if (picking || drawing) return;
       const num = e.features[0].properties["番号"];
       const hit = labels.find(l => l.f.properties["番号"] === num);
       if (hit) openForm(b.name, hit.f, e.lngLat);
@@ -454,10 +546,17 @@ function openForm(fileName, f, lngLat) {
       <div class="cands"></div>
       <label>状態<select name="status">${opts}</select></label>
       <button type="submit" class="save">保存</button><span class="msg"></span>
+      ${fileName.startsWith("hand-") ? `<button type="button" class="act reshape">形を直す（点を動かす）</button>` : ""}
     </form>`;
   const form = panel.querySelector("form");
   const close = () => { panel.innerHTML = ""; setCandidates([]); };
   form.querySelector(".close").addEventListener("click", close);
+  const reshape = form.querySelector(".reshape");
+  if (reshape) reshape.addEventListener("click", () => {
+    if (drawing) return;
+    close();
+    startDraw(p["写真ID"] || "", { name: fileName, coords: f.geometry.coordinates[0].slice(0, -1) });
+  });
   panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
   if (currentPopup) currentPopup.remove();
   // 重なる公図の筆を、地番の候補として出す
@@ -511,6 +610,460 @@ function openForm(fileName, f, lngLat) {
   });
 }
 
+// ---- 境界の杭：記録と、描いた境界との「ずれ（m）」 ----
+const bndFeatures = [];   // 地図に出している（各用紙・写真のいちばん新しい）境界
+let stakes = [];
+let stakeMarkers = [];
+let tempMarker = null;    // 保存前の杭の場所（ピンク）
+let picking = null;       // 地図で杭の場所を指している間だけ、指したあとの処理が入る
+const KIND_TEXT = { "GPS": "GPSで測った", "数字": "受信機などの数字", "写真": "古い写真に書いた数字", "行けない": "行けなかった" };
+const REASONS = ["遠い・時間が足りない", "急な斜面・がけ", "やぶ・倒木", "よその土地を通る", "杭が見つからない", "その他"];
+const SURE = [[5, "±5m くらい（はっきりした目印のそば）"], [10, "±10m くらい"], [20, "±20m くらい"], [50, "±50m くらい（だいたいの方向だけ）"]];
+const fmtM = v => v == null ? "?" : v < 10 ? v.toFixed(1) : String(Math.round(v));
+const stakeErr = p => (p["誤差_m"] == null && p["ばらつき_m"] == null) ? null : Math.max(p["誤差_m"] || 0, p["ばらつき_m"] || 0);
+
+/** 杭から、いちばん近い境界の線までの距離（m）。数km の範囲なので平らな面とみなして計算する */
+function nearestBoundary(lon, lat) {
+  const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540;
+  let best = null;
+  for (const { file, f } of bndFeatures) {
+    for (const poly of polygonsOf(f)) for (const ring of poly) {
+      for (let i = 1; i < ring.length; i++) {
+        const ax = (ring[i - 1][0] - lon) * kx, ay = (ring[i - 1][1] - lat) * ky;
+        const dx = (ring[i][0] - lon) * kx - ax, dy = (ring[i][1] - lat) * ky - ay, L = dx * dx + dy * dy;
+        const t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+        const d = Math.hypot(ax + t * dx, ay + t * dy);
+        if (!best || d < best.d) best = { d, file, 番号: f.properties["番号"], f };
+      }
+    }
+  }
+  return best;
+}
+
+async function loadStakes() {
+  const r = await fetch("/api/stakes");
+  stakes = (await r.json()).features;
+  stakes.forEach(s => (s._near = nearestBoundary(...s.geometry.coordinates)));
+  renderStakes();
+}
+
+function renderStakes() {
+  stakeMarkers.forEach(m => m.remove());
+  stakeMarkers = stakes.map(s => {
+    const p = s.properties, el = document.createElement("div");
+    el.className = `stake-pin k-${p["記録"]}`;
+    el.title = `${p["名前"]}（${KIND_TEXT[p["記録"]]}）`;
+    el.innerHTML = `<span class="stake-tag">${esc(p["名前"])}${s._near ? `　${fmtM(s._near.d)}m` : ""}</span>`;
+    el.addEventListener("click", ev => { ev.stopPropagation(); if (!picking && !drawing) openStakeForm(s); });
+    return new maplibregl.Marker({ element: el }).setLngLat(s.geometry.coordinates).addTo(map);
+  });
+
+  const list = document.getElementById("stake-list");
+  list.innerHTML = "";
+  stakes.forEach(s => {
+    const p = s.properties, e = stakeErr(p), row = document.createElement("div");
+    row.className = "stake-row";
+    const within = s._near && e != null && p["記録"] !== "行けない" && s._near.d <= e;
+    const how = p["記録"] === "行けない" ? `行けなかった・確かさ±${fmtM(e)}m` : `${{ GPS: "GPS", 数字: "数字", 写真: "写真に書いた数字" }[p["記録"]]}・誤差±${fmtM(e)}m`;
+    row.innerHTML = `<span>${esc(p["名前"])}<br><small>${esc(how)}${within ? "・誤差の範囲内" : ""}</small></span>
+      <span class="d">${s._near ? (p["記録"] === "行けない" ? `（${fmtM(s._near.d)} m）` : `${fmtM(s._near.d)} m`) : "—"}</span>`;
+    row.addEventListener("click", () => { map.easeTo({ center: s.geometry.coordinates, zoom: Math.max(map.getZoom(), 17) }); openStakeForm(s); });
+    list.append(row);
+  });
+
+  // まとめ：測った杭と、行けなかった杭を分けて数える
+  const sum = document.getElementById("stake-sum");
+  document.getElementById("stake-csv").style.display = stakes.length ? "" : "none";
+  if (!stakes.length) return;
+  sum.classList.remove("empty");
+  if (!bndFeatures.length) { sum.textContent = `杭 ${stakes.length} 本。描いた境界がまだ地図に無いので、ずれは出せません。`; return; }
+  const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const went = stakes.filter(s => s.properties["記録"] !== "行けない" && s._near);
+  const not = stakes.filter(s => s.properties["記録"] === "行けない" && s._near);
+  let html = "";
+  if (went.length) {
+    const ds = went.map(s => s._near.d), es = went.map(s => stakeErr(s.properties)).filter(v => v != null);
+    const inside = went.filter(s => stakeErr(s.properties) != null && s._near.d <= stakeErr(s.properties)).length;
+    html += `<div>測った杭 ${went.length} 本：ずれ 平均 <b>${fmtM(avg(ds))} m</b>・いちばん大きい ${fmtM(Math.max(...ds))} m</div>`;
+    if (es.length) html += `<div>（GPSなどの誤差 平均 ±${fmtM(avg(es))} m。誤差の範囲内の杭 ${inside} / ${went.length} 本）</div>`;
+  }
+  if (not.length) {
+    html += `<div style="margin-top:4px;color:#C9D6C8">行けなかった杭 ${not.length} 本：ずれ 平均 ${fmtM(avg(not.map(s => s._near.d)))} m（参考。地図で指した場所なので、上の数字とは分けています）</div>`;
+  }
+  sum.innerHTML = html;
+}
+
+function setTempMarker(lngLat) {
+  if (tempMarker) tempMarker.remove();
+  tempMarker = null;
+  if (!lngLat) return;
+  const el = document.createElement("div");
+  el.className = "stake-pin k-new";
+  tempMarker = new maplibregl.Marker({ element: el }).setLngLat(lngLat).addTo(map);
+}
+
+function startPick(onPick) {
+  picking = onPick;
+  map.getContainer().classList.add("picking");
+  document.getElementById("pick-tip").style.display = "block";
+}
+map.on("click", e => {
+  if (drawing) {
+    if (onDraftPoint) { onDraftPoint = false; return; }
+    drawing.push([e.lngLat.lng, e.lngLat.lat]); redrawDraft(); return;
+  }
+  if (!picking) return;
+  const fn = picking;
+  map.getContainer().classList.remove("picking");
+  document.getElementById("pick-tip").style.display = "none";
+  setTimeout(() => (picking = null), 0);  // 同じクリックで境界・公図の欄が開かないように、少し遅らせて戻す
+  fn(e.lngLat);
+});
+
+/** この端末のGPSで何回か測り、誤差の小さい測りを重く見て平均する */
+function measureGPS(msg, done) {
+  if (!navigator.geolocation) { msg.textContent = "この端末ではGPSが使えません。下の「受信機などの数字」か「杭まで行けない」で記録してください"; return null; }
+  if (!window.isSecureContext) { msg.textContent = "この開き方ではGPSが使えません（https か、この端末の中で開く必要があります）"; return null; }
+  const pts = [], t0 = Date.now();
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer); clearTimeout(next);
+    if (!pts.length) { msg.textContent = "位置が分かりませんでした。空の開けた所で、もう一度押してください"; return; }
+    const w = pts.map(c => 1 / Math.max(c.accuracy, 1) ** 2), W = w.reduce((a, b) => a + b, 0);
+    const lat = pts.reduce((a, c, i) => a + c.latitude * w[i], 0) / W, lon = pts.reduce((a, c, i) => a + c.longitude * w[i], 0) / W;
+    const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540;
+    const spread = Math.sqrt(pts.reduce((a, c) => a + ((c.longitude - lon) * kx) ** 2 + ((c.latitude - lat) * ky) ** 2, 0) / pts.length);
+    const acc = 1 / Math.sqrt(W / pts.length);  // 重み付きの、ならした誤差
+    done({ lon, lat, 誤差_m: acc, ばらつき_m: pts.length > 1 ? spread : null, 回数: pts.length });
+    msg.innerHTML = `${pts.length} 回測りました：誤差 ±${fmtM(acc)} m・ばらつき ${pts.length > 1 ? fmtM(spread) : "?"} m`
+      + (Math.max(acc, spread) > 30 ? `<br><span class="warn">誤差が大きいです。空の開けた所や、少し待ってから測り直すと良くなることがあります</span>` : "");
+  };
+  // 立ち止まっていると、位置の知らせが来ないことがあるので、1回ずつ「今の位置」を聞きにいく
+  let next = null;
+  const once = () => navigator.geolocation.getCurrentPosition(pos => {
+    if (finished) return;
+    pts.push(pos.coords);
+    msg.textContent = `測っています… ${pts.length} / 10 回（今の誤差 ±${Math.round(pos.coords.accuracy)} m）`;
+    if (pts.length >= 10 || Date.now() - t0 > 60000) finish(); else next = setTimeout(once, 800);
+  }, err => {
+    if (finished) return;
+    if (pts.length) { finish(); return; }
+    finished = true; clearTimeout(timer);
+    msg.textContent = { 1: "位置を使う許可がありません。ブラウザーの設定で許可してください", 2: "位置が分かりません。空の開けた所で試してください", 3: "時間切れです。もう一度押してください" }[err.code] || err.message;
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  const timer = setTimeout(finish, 60000);
+  msg.textContent = "測っています…（杭の横で、じっとしていてください）";
+  once();
+  return () => { finished = true; clearTimeout(timer); clearTimeout(next); };
+}
+
+function openStakeForm(s) {
+  const p0 = s ? s.properties : { 名前: "", 記録: "GPS", 理由: "", メモ: "" };
+  const p = p0["記録"] === "写真" ? { ...p0, 記録: "数字" } : p0;  // 写真に書いた杭は、数字として直せるようにする
+  // 場所（記録のしかたごとに別に持つ。しかたを変えたら、その方法で取り直す）
+  let pos = s ? { kind: p["記録"], lon: s.geometry.coordinates[0], lat: s.geometry.coordinates[1], 誤差_m: p["誤差_m"], ばらつき_m: p["ばらつき_m"], 回数: p["回数"] } : null;
+  let stopGPS = null;
+  const panel = document.getElementById("stake-panel");
+  const radio = k => `<label><input type="radio" name="kind" value="${k}" ${p["記録"] === k ? "checked" : ""}> ${{
+    "GPS": "この端末のGPSで測る（杭の横に立って）", "数字": "受信機などの緯度・経度を入れる", "行けない": "杭まで行けない（地図で場所を指す）" }[k]}</label>`;
+  const sure = p["記録"] === "行けない" ? p["誤差_m"] : 20;
+  panel.innerHTML = `
+    <form class="bnd-form">
+      <div class="head"><b>${s ? esc(p["名前"]) : "新しい杭"}</b><button type="button" class="close" aria-label="閉じる">×</button></div>
+      <label>杭の名前（例：北の角、コンクリート杭）<input name="name" value="${esc(p["名前"])}" autocomplete="off"></label>
+      <fieldset><div class="sub">記録のしかた</div>${radio("GPS")}${radio("数字")}${radio("行けない")}</fieldset>
+      <div class="way" data-way="GPS">
+        <button type="button" class="act gps">GPSで測りはじめる（10回・1分まで）</button>
+        <div class="sub gps-msg"></div>
+      </div>
+      <div class="way" data-way="数字">
+        <label>緯度（例 36.612345）<input name="lat" inputmode="decimal" autocomplete="off" value="${p["記録"] === "数字" && s ? s.geometry.coordinates[1] : ""}"></label>
+        <label>経度（例 140.612345）<input name="lon" inputmode="decimal" autocomplete="off" value="${p["記録"] === "数字" && s ? s.geometry.coordinates[0] : ""}"></label>
+        <label>誤差（m。受信機の表示。分からなければ空のまま）<input name="err" inputmode="decimal" autocomplete="off" value="${p["記録"] === "数字" && p["誤差_m"] != null ? p["誤差_m"] : ""}"></label>
+      </div>
+      <div class="way" data-way="行けない">
+        <label>行けなかった理由<select name="reason">${REASONS.map(r => `<option ${r === p["理由"] ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></label>
+        <button type="button" class="act pick">地図で杭の場所を指す</button>
+        <div class="sub pick-msg">${p["記録"] === "行けない" && s ? "指した場所に記録しています。指し直すこともできます" : "覚えている場所、遠くから見えた場所を地図で押してください"}</div>
+        <label>場所のだいたいの確かさ<select name="sure">${SURE.map(([v, t]) => `<option value="${v}" ${v === sure ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      </div>
+      <label>メモ（杭の種類、目印など）<input name="memo" value="${esc(p["メモ"])}" autocomplete="off"></label>
+      <button type="submit" class="save">保存</button><span class="msg"></span>
+      ${s ? `<button type="button" class="danger remove">この杭の記録を取り消す</button>` : ""}
+    </form>`;
+  const form = panel.querySelector("form");
+  const kind = () => form.querySelector("input[name=kind]:checked").value;
+  const showWay = () => form.querySelectorAll(".way").forEach(w => (w.style.display = w.dataset.way === kind() ? "" : "none"));
+  form.querySelectorAll("input[name=kind]").forEach(r => r.addEventListener("change", showWay));
+  showWay();
+  if (s && p["記録"] === "GPS") form.querySelector(".gps-msg").textContent = `測った場所：誤差 ±${fmtM(p["誤差_m"])} m・${p["回数"]} 回。測り直すこともできます`;
+
+  const close = () => { if (stopGPS) stopGPS(); picking = null; map.getContainer().classList.remove("picking"); document.getElementById("pick-tip").style.display = "none"; setTempMarker(null); panel.innerHTML = ""; };
+  form.querySelector(".close").addEventListener("click", close);
+  form.querySelector(".gps").addEventListener("click", () => {
+    if (stopGPS) stopGPS();
+    stopGPS = measureGPS(form.querySelector(".gps-msg"), r => { pos = { kind: "GPS", ...r }; setTempMarker([r.lon, r.lat]); map.easeTo({ center: [r.lon, r.lat] }); });
+  });
+  form.querySelector(".pick").addEventListener("click", () => startPick(ll => {
+    pos = { kind: "行けない", lon: ll.lng, lat: ll.lat };
+    setTempMarker(ll);
+    const near = nearestBoundary(ll.lng, ll.lat);
+    form.querySelector(".pick-msg").textContent = `指しました（緯度 ${ll.lat.toFixed(6)}、経度 ${ll.lng.toFixed(6)}）` + (near ? `。境界の線から ${fmtM(near.d)} m` : "");
+  }));
+  panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+
+  form.addEventListener("submit", async ev => {
+    ev.preventDefault();
+    const msg = form.querySelector(".msg"), k = kind();
+    const num = v => { const t = v.normalize("NFKC").trim(); return t === "" ? null : Number(t); };
+    let body = { 名前: form.name.value, 記録: k, メモ: form.memo.value, 理由: "" };
+    if (k === "数字") {
+      const lat = num(form.lat.value), lon = num(form.lon.value), err = num(form.err.value);
+      if (lat == null || lon == null || Number.isNaN(lat) || Number.isNaN(lon) || Number.isNaN(err)) { msg.textContent = "緯度・経度を数字（例 36.612345）で入れてください"; return; }
+      Object.assign(body, { lat, lon, 誤差_m: err, ばらつき_m: null, 回数: 1 });
+    } else {
+      if (!pos || pos.kind !== k) { msg.textContent = k === "GPS" ? "先に「GPSで測りはじめる」を押してください" : "先に「地図で杭の場所を指す」を押してください"; return; }
+      Object.assign(body, { lat: pos.lat, lon: pos.lon, 誤差_m: pos["誤差_m"] ?? null, ばらつき_m: pos["ばらつき_m"] ?? null, 回数: pos["回数"] || 0 });
+      if (k === "行けない") Object.assign(body, { 理由: form.reason.value, 誤差_m: Number(form.sure.value), ばらつき_m: null, 回数: 0 });
+    }
+    msg.textContent = "保存中…";
+    const r = await fetch(s ? `/api/stakes/${p["番号"]}` : "/api/stakes", {
+      method: s ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    if (!r.ok) { msg.textContent = "保存できませんでした: " + (await r.json()).detail; return; }
+    close();
+    await loadStakes();
+  });
+  const rm = form.querySelector(".remove");
+  if (rm) rm.addEventListener("click", async () => {
+    if (!confirm(`「${p["名前"]}」の記録を取り消しますか？\n（ファイルには印を付けて残すので、あとで戻せます）`)) return;
+    const r = await fetch(`/api/stakes/${p["番号"]}/remove`, { method: "POST" });
+    if (!r.ok) { alert((await r.json()).detail); return; }
+    close();
+    await loadStakes();
+  });
+}
+
+document.getElementById("stake-add").addEventListener("click", () => openStakeForm(null));
+document.getElementById("stake-csv").addEventListener("click", () => {
+  const cols = ["番号", "名前", "記録", "緯度", "経度", "誤差_m", "ばらつき_m", "回数", "理由", "ずれ_m", "近い境界", "メモ", "更新"];
+  const q = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const rows = stakes.map(s => {
+    const p = s.properties, n = s._near;
+    return [p["番号"], p["名前"], KIND_TEXT[p["記録"]], s.geometry.coordinates[1], s.geometry.coordinates[0], p["誤差_m"], p["ばらつき_m"], p["回数"],
+      p["理由"], n ? n.d.toFixed(2) : "", n ? `${n.file} の境界 ${n["番号"]}` : "", p["メモ"], p["更新"]].map(q).join(",");
+  });
+  // 先頭の ﻿ は、Excel で文字化けしないための印
+  const blob = new Blob(["﻿" + [cols.map(q).join(","), ...rows].join("\r\n")], { type: "text/csv" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `杭とずれ_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+// ---- 地図に手で境界を描く（山の景色の写真を見ながら、地図の上で点を順に打つ） ----
+let drawing = null;       // 描いている間だけ、打った点 [[経度, 緯度], ...] が入る
+let fieldPhotos = [];
+let dragIdx = null;       // つかんで動かしている点
+let onDraftPoint = false; // 点を押したときは、新しい点を足さない
+
+function redrawDraft() {
+  const pts = drawing || [];
+  const feats = pts.map((p, i) => ({ type: "Feature", geometry: { type: "Point", coordinates: p }, properties: { i } }));
+  if (pts.length >= 2) feats.push({ type: "Feature", properties: {},
+    geometry: { type: "LineString", coordinates: pts.length >= 3 ? [...pts, pts[0]] : pts } });
+  map.getSource("draft").setData({ type: "FeatureCollection", features: feats });
+  const cnt = document.getElementById("draw-count");
+  if (!cnt) return;
+  cnt.textContent = pts.length ? `点 ${pts.length} 個` + (pts.length < 3 ? "（3つ以上で囲めます）" : "") : "まだ点がありません";
+  document.getElementById("draw-save").disabled = pts.length < 3;
+  document.getElementById("draw-undo").disabled = !pts.length;
+}
+
+function showDrawPhoto(fp) {
+  const box = document.getElementById("draw-photo");
+  if (!fp) { box.style.display = "none"; return; }
+  box.querySelector("img").src = fp.image;
+  document.getElementById("draw-photo-name").textContent = fp["名前"];
+  box.style.display = "block";
+}
+document.getElementById("draw-photo-hide").addEventListener("click", () => showDrawPhoto(null));
+document.getElementById("draw-photo-size").addEventListener("click", e => {
+  const big = document.getElementById("draw-photo").classList.toggle("big");
+  e.target.textContent = big ? "小さく" : "大きく";
+});
+
+function stopDraw() {
+  drawing = null;
+  map.doubleClickZoom.enable();
+  map.getContainer().classList.remove("picking");
+  const tip = document.getElementById("pick-tip");
+  tip.style.display = "none";
+  tip.textContent = "杭の場所を地図で押してください";
+  document.getElementById("draw-panel").innerHTML = "";
+  document.getElementById("draw-add").style.display = "";
+  if (map.getSource("draft")) redrawDraft();
+  showDrawPhoto(null);
+}
+
+/** 地図に手で描く。edit = { name: 直す境界のファイル名, coords } を渡すと、その形を直す */
+function startDraw(photoId, edit = null) {
+  if (!map.getSource("draft")) {
+    map.addSource("draft", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({ id: "draft-line", type: "line", source: "draft", filter: ["==", ["geometry-type"], "LineString"],
+      paint: { "line-color": "#FF3D7A", "line-width": 3, "line-dasharray": [2, 1] } });
+    map.addLayer({ id: "draft-pt", type: "circle", source: "draft", filter: ["==", ["geometry-type"], "Point"],
+      paint: { "circle-radius": 6, "circle-color": "#FF3D7A", "circle-stroke-color": "#fff", "circle-stroke-width": 2 } });
+    // 点をつかんで動かす（形を直す）
+    map.on("mouseenter", "draft-pt", () => { if (drawing) map.getCanvas().style.cursor = "move"; });
+    map.on("mouseleave", "draft-pt", () => { map.getCanvas().style.cursor = ""; });
+    map.on("mousedown", "draft-pt", e => {
+      if (!drawing) return;
+      e.preventDefault();  // 地図が動かないように
+      dragIdx = e.features[0].properties.i;
+      onDraftPoint = true;
+    });
+    map.on("mousemove", e => {
+      if (dragIdx == null) return;
+      drawing[dragIdx] = [e.lngLat.lng, e.lngLat.lat];
+      redrawDraft();
+    });
+    map.on("mouseup", () => { dragIdx = null; setTimeout(() => (onDraftPoint = false), 0); });
+  }
+  drawing = edit ? edit.coords.map(p => [...p]) : [];
+  map.doubleClickZoom.disable();  // 続けて押したときに、地図が大きくならないように
+  map.getContainer().classList.add("picking");
+  const tip = document.getElementById("pick-tip");
+  tip.textContent = edit ? "ピンクの点をつかんで動かしてください" : "境界の角を、順に押してください";
+  tip.style.display = "block";
+  document.getElementById("draw-add").style.display = "none";
+  const opts = fieldPhotos.map(fp => `<option value="${esc(fp.id)}" ${fp.id === photoId ? "selected" : ""}>${esc(fp["名前"])}</option>`).join("");
+  document.getElementById("draw-panel").innerHTML = `<div class="bnd-form">
+    <div class="head"><b>${edit ? "境界の形を直す" : "地図に手で境界を描く"}</b><button type="button" class="close" id="draw-cancel" title="やめる">×</button></div>
+    <div class="sub">境界の角を、地図の上で順に押します。最後の点と最初の点は自動でつながります。ピンクの点は、つかんで動かせます。</div>
+    <label>見ながら描く写真<select id="draw-photo-sel"><option value="">（写真を出さない）</option>${opts}</select></label>
+    <button type="button" class="act" id="draw-guess">写真の赤い線から、あたりを付ける</button>
+    <div id="draw-guess-msg" class="sub"></div>
+    <div id="draw-count" class="sub"></div>
+    <div class="row2"><button type="button" class="act" id="draw-undo">1つ戻す</button><button type="button" class="act" id="draw-clear">はじめから</button></div>
+    <button type="button" class="save" id="draw-save">囲んで保存</button>
+    <div class="msg" id="draw-msg"></div></div>`;
+  const sel = document.getElementById("draw-photo-sel");
+  const guessBtn = document.getElementById("draw-guess");
+  const syncGuess = () => (guessBtn.disabled = !sel.value);
+  sel.addEventListener("change", () => { showDrawPhoto(fieldPhotos.find(fp => fp.id === sel.value)); syncGuess(); });
+  syncGuess();
+  guessBtn.addEventListener("click", async () => {
+    const gm = document.getElementById("draw-guess-msg");
+    if (drawing.length && !confirm("今の点を、写真から出したあたりに置きかえますか？")) return;
+    gm.textContent = "写真の赤い線を読んでいます…";
+    const r = await fetch(`/api/fieldphotos/${encodeURIComponent(sel.value)}/guess`, { method: "POST" });
+    const g = await r.json();
+    if (!r.ok) { gm.innerHTML = `<span class="warn">${esc(g.detail)}</span>`; return; }
+    drawing.length = 0;
+    drawing.push(...g.coordinates);
+    redrawDraft();
+    const bb = bboxOfGeoJSON({ features: [{ geometry: { coordinates: g.coordinates } }] });
+    map.fitBounds([[bb[0], bb[1]], [bb[2], bb[3]]], { padding: 120, maxZoom: 19 });
+    gm.innerHTML = `あたりを付けました。目印${esc(g["目印"])}（${esc(g["目印までの距離_m"])} m 先）の方角から置いています。`
+      + `<br><span class="warn">数十m ずれることがあります。航空写真を見ながら、点を動かして直してください</span>`;
+  });
+  showDrawPhoto(fieldPhotos.find(fp => fp.id === sel.value));
+  document.getElementById("draw-panel").scrollIntoView({ block: "nearest" });
+  document.getElementById("draw-cancel").addEventListener("click", () => {
+    if (drawing.length && !confirm("描いた点を捨てて、やめますか？")) return;
+    stopDraw();
+  });
+  document.getElementById("draw-undo").addEventListener("click", () => { drawing.pop(); redrawDraft(); });
+  document.getElementById("draw-clear").addEventListener("click", () => { drawing.length = 0; redrawDraft(); });
+  document.getElementById("draw-save").addEventListener("click", async () => {
+    const fp = fieldPhotos.find(f => f.id === sel.value);
+    const msg = document.getElementById("draw-msg");
+    msg.textContent = "保存しています…";
+    const r = await fetch("/api/boundaries/hand", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ coordinates: drawing, 見た写真: fp ? fp["名前"] : "", 写真ID: fp ? fp.id : "", 元: edit ? edit.name : "" }) });
+    const res = await r.json();
+    if (!r.ok) { msg.innerHTML = `<span class="warn">${esc(res.detail)}</span>`; return; }
+    msg.textContent = `保存しました（約 ${res["面積_m2"]} m²）。画面を読み直します…`;
+    setTimeout(() => location.reload(), 900);  // 杭とのずれも、描いた境界を入れて出し直す
+  });
+  redrawDraft();
+}
+document.getElementById("draw-add").addEventListener("click", () => startDraw(""));
+
+// ---- 左の欄のいちばん上：よく使う操作 ----
+function goTo(id) {
+  const el = document.getElementById(id);
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+  el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+}
+/** 記録した杭・写真・地図に出している境界が、ぜんぶ見えるところへ地図を動かす */
+function fitRecords(animate = true) {
+  const pts = [
+    ...stakes.map(s => s.geometry.coordinates),
+    ...fieldPhotos.filter(fp => fp.lat != null).map(fp => [fp.lon, fp.lat]),
+    ...bndFeatures.flatMap(({ f }) => polygonsOf(f).flatMap(poly => poly[0])),
+  ];
+  if (!pts.length) return false;
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 80, maxZoom: 18, animate });
+  return true;
+}
+document.getElementById("q-home").addEventListener("click", () => {
+  if (!fitRecords()) alert("まだ記録がありません。杭を記録するか、境界を描くと、その場所へ移動できます。");
+});
+document.getElementById("q-draw").addEventListener("click", () => { goTo("sec-bnd"); if (!drawing) startDraw(""); });
+document.getElementById("q-stake").addEventListener("click", () => goTo("sec-stake"));
+document.getElementById("q-phone").addEventListener("click", () => { document.getElementById("phone").open = true; goTo("phone"); });
+// 山の景色の写真の吹き出しにある「この写真を見ながら地図に描く」
+document.addEventListener("click", e => {
+  const b = e.target.closest(".draw-from");
+  if (!b || drawing) return;
+  if (currentPopup) currentPopup.remove();
+  startDraw(b.dataset.id);
+});
+
+// ---- 山の景色の写真（スマホで撮ったもの。撮った場所に📷、写真に置いた目印に●） ----
+async function loadFieldPhotos() {
+  const list = await (await fetch("/api/fieldphotos")).json();
+  fieldPhotos = list;
+  const box = document.getElementById("fp-list");
+  if (!list.length) return;
+  box.textContent = ""; box.classList.remove("empty");
+  list.forEach(fp => {
+    const pts = fp.points.filter(p => p.lat != null && p.lon != null);
+    const html = `<div style="font-size:13px;line-height:1.6"><b>${esc(fp["名前"])}</b><br>
+      <a href="${esc(fp.image)}" target="_blank"><img src="${esc(fp.image)}" style="max-width:260px;max-height:200px;display:block;margin:4px 0"></a>
+      ${esc(fp["メモ"])}${fp["メモ"] ? "<br>" : ""}撮った時刻 ${esc((fp["撮った時刻"] || "").slice(0, 16).replace("T", " "))}
+      ${fp.lat != null ? `<br>撮った場所：GPS ±${Math.round(fp["誤差_m"] || 0)} m` : "<br>撮った場所：分かりません"}
+      ${pts.length ? `<br>緯度・経度のある目印 ${pts.length} 個` : ""}
+      <br><button type="button" class="draw-from" data-id="${esc(fp.id)}" style="margin-top:6px;padding:6px 10px;font-size:13px;font-weight:700;color:#fff;background:#FF3D7A;border:0;border-radius:4px;cursor:pointer">この写真を見ながら地図に描く</button></div>`;
+    const at = fp.lat != null ? [fp.lon, fp.lat] : pts.length ? [pts[0].lon, pts[0].lat] : null;
+    if (fp.lat != null) {
+      const el = document.createElement("div");
+      el.textContent = "📷"; el.style.cssText = "font-size:22px;cursor:pointer;filter:drop-shadow(0 1px 2px #000)";
+      el.addEventListener("click", ev => { ev.stopPropagation(); showPopup([fp.lon, fp.lat], html, "300px"); });
+      new maplibregl.Marker({ element: el }).setLngLat([fp.lon, fp.lat]).addTo(map);
+    }
+    pts.forEach(p => {
+      const el = document.createElement("div");
+      el.textContent = p.n;
+      el.title = `${fp["名前"]} の目印 ${p.n}（${p.how === "GPS" ? "GPSで測った" : "手で打った"}）`;
+      el.style.cssText = "width:20px;height:20px;border-radius:50%;background:#1E5FD1;color:#fff;font:bold 12px/16px sans-serif;text-align:center;border:2px solid #fff;cursor:pointer";
+      el.addEventListener("click", ev => { ev.stopPropagation(); showPopup([p.lon, p.lat], html, "300px"); });
+      new maplibregl.Marker({ element: el }).setLngLat([p.lon, p.lat]).addTo(map);
+    });
+    const row = document.createElement("div");
+    row.className = "stake-row";
+    row.innerHTML = `<span>${esc(fp["名前"])}<br><small>${esc((fp["撮った時刻"] || "").slice(0, 16).replace("T", " "))}・目印 ${fp.points.length} 個</small></span>`;
+    row.addEventListener("click", () => { if (at) { map.easeTo({ center: at, zoom: Math.max(map.getZoom(), 16) }); showPopup(at, html, "300px"); } });
+    box.append(row);
+  });
+}
+
 // 地図の拡大率に合わせて、札の大きさを変える（15未満は小さく、13未満は隠す）
 function updateLabelSize() {
   const z = map.getZoom(), el = map.getContainer();
@@ -521,7 +1074,20 @@ map.on("zoomend", updateLabelSize);
 map.once("style.load", updateLabelSize);
 
 // 背景タイルの読み込みを待たず、スタイルの準備ができた時点で重ねる
-map.once("style.load", () => loadLayers().catch(err => {
+// スマホでつなぐときの住所と、はじめの準備
+document.getElementById("phone").addEventListener("toggle", async e => {
+  if (!e.target.open) return;
+  const a = await (await fetch("/api/lan")).json();
+  document.getElementById("phone-body").innerHTML = `スマホとこのPCを<b>同じWi-Fi</b>につないで、次のとおりにします（はじめの1回だけ）。<ol style="padding-left:18px;margin:4px 0">
+    <li>スマホの Chrome のアドレス欄に <b>chrome://flags</b> と打つ</li>
+    <li>上の検索欄に <b>insecure</b> と打つ → 「Insecure origins treated as secure」の欄に <b style="color:#fff">${esc(a.origin)}</b> と打ち、右を <b>Enabled</b> にする → 下の <b>Relaunch</b></li>
+    <li>アドレス欄に <b style="color:#fff">${esc(a.url)}</b> と打って開く</li>
+    <li>右上の「︙」→「ホーム画面に追加」（または「アプリをインストール」）</li></ol>
+    PCの住所が変わったら（Wi-Fiの機械を入れ替えたときなど）、1と2をやり直します。`;
+});
+
+// はじめは、記録した杭・写真・境界の場所を出す（無ければ、公図などの場所のまま）
+map.once("style.load", () => loadLayers().then(loadStakes).then(loadFieldPhotos).then(() => fitRecords(false)).catch(err => {
   console.error(err);
   document.getElementById("status").textContent = "データの読み込みに失敗しました: " + err.message;
 }));

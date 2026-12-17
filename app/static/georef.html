@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ヤマシルベ 古い写真の取り込み</title>
+<link rel="icon" href="/static/favicon.png">
+<title>ヤマシッペ 古い写真の取り込み</title>
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <style>
@@ -69,13 +70,20 @@
   .mat button.go { background:#9CC48A; }
   .mat a { color:#1F5F8B; }
   .map-ref { width:24px; height:24px; border-radius:50%; background:var(--blue); color:#fff; font-weight:700; font-size:13px; text-align:center; line-height:22px; border:2px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.5); }
+  .ref .tri { width:0; height:0; border-left:11px solid transparent; border-right:11px solid transparent; border-bottom:20px solid var(--blue); position:relative; }
+  .ref .tri b { position:absolute; left:-4px; top:5px; color:#fff; font-size:11px; }
+  .ref select { flex:1; font-size:13px; padding:4px; }
+  .ref .nonum { background:#E7E3D6; border-radius:4px; padding:4px 6px; margin-top:6px; line-height:1.5; }
+  .map-stake { width:16px; height:16px; border-radius:50%; background:#2FBF5A; border:3px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.6); }
+  .map-stake.k-行けない { background:transparent; border:3px dashed #fff; outline:2px solid #555; }
+  .s-sum { background:rgba(255,255,255,.08); border-radius:4px; padding:6px 8px; margin-top:6px; }
   @media (max-width: 900px) { #app { flex-direction:column; } #panel { width:100%; max-height:45%; } #views { flex-direction:column; } }
 </style>
 </head>
 <body>
 <div id="app">
   <aside id="panel">
-    <h1>古い写真の取り込み<a href="/">← 地図に戻る</a></h1>
+    <h1>古い写真の取り込み<a href="/start">← 地図に戻る</a></h1>
     <p class="sub">青い●と緯度経度で位置を合わせ、赤い線を境界にする</p>
 
     <div class="step">
@@ -88,11 +96,13 @@
           <li>●のすぐ横に、その場所の緯度・経度を<b>青いペン</b>で書く。地理院地図などで調べた値を、●を描いた点そのものについて書く（近くの別の点の値を書くと、ずれます）。</li>
           <li>●は<b>5〜6か所</b>。写真の四隅の近くと真ん中に散らす。一直線に並べない。</li>
           <li>境界は<b>赤いペン</b>で、線が切れないように囲む。名前や地番は、囲みの中か近くに赤で書く。</li>
+          <li>境界の杭は、杭の場所に<b>青いペン</b>で塗りつぶした<b>▲</b>を描き、横に測った緯度・経度を書く。行けなかった杭は▲だけ（手順7）。</li>
           <li>青と赤以外の色は使わない（緑や黒は写真の木や影と区別できません）。</li>
         </ol>
       </details>
       <input type="file" id="file" accept="image/*,.pdf">
       <div class="row" style="margin-top:8px"><select id="existing" style="flex:1"><option value="">前に取り込んだ写真…</option></select></div>
+      <div class="row" style="margin-top:8px"><button id="discard" disabled title="消さずに data/_片付けた写真 に移します。あとで戻せます">この写真を片付ける</button></div>
     </div>
 
     <div class="step">
@@ -162,6 +172,19 @@
       <div class="row" style="margin-top:8px"><button id="extract" class="primary" disabled>線を取り出す</button></div>
       <div id="ex-result" class="result"></div>
     </div>
+
+    <div class="step">
+      <h2><span>7</span>境界の杭（青い▲）</h2>
+      <p class="hint">杭の場所に<b>青いペン</b>で塗りつぶした<b>▲</b>を描き、横に測った緯度・経度（何回か測った平均）を書きます。<b>行けなかった杭</b>は、だいたいの場所に▲だけ描きます（数字は書かない）。</p>
+      <div class="row">
+        <button id="sdetect" disabled>青い▲を探す</button>
+        <button id="sadd" disabled>写真に▲を足す</button>
+      </div>
+      <div id="s-msg" class="hint"></div>
+      <div id="stakes"></div>
+      <div class="row" style="margin-top:8px"><button id="ssave" class="primary" disabled>保存して、ずれを出す</button></div>
+      <div id="s-result" class="result"></div>
+    </div>
   </aside>
 
   <div id="views">
@@ -188,6 +211,8 @@ let mode = null;         // null | "add" | "pen" | {pick: 番号}
 let hoverN = null;       // 一覧でマウスを乗せている基準点
 let offset = [0, 0];     // 微調整（東へ m、北へ m）
 let dragMove = false;    // 地図で写真を動かすモード
+let stakes = [];         // 杭の▲ {n, x, y, lat, lon, crop, 誤差_m, 理由, 確かさ_m}
+let hoverS = null;       // 一覧でマウスを乗せている杭
 const img = new Image();
 const hiddenCanvas = document.createElement("canvas");
 
@@ -228,6 +253,14 @@ function draw() {
     ctx.fillStyle = "#fff"; ctx.font = `bold ${14 * u}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText(String(r.n), r.x, r.y + 0.5 * u);
   });
+  stakes.forEach(t => {
+    const a = 16 * u;
+    if (t.n === hoverS) { ctx.beginPath(); ctx.arc(t.x, t.y, 28 * u, 0, Math.PI * 2); ctx.lineWidth = 5 * u; ctx.strokeStyle = "#FFD400"; ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(t.x, t.y - a); ctx.lineTo(t.x + a * 0.9, t.y + a * 0.6); ctx.lineTo(t.x - a * 0.9, t.y + a * 0.6); ctx.closePath();
+    ctx.fillStyle = "rgba(47,191,90,.9)"; ctx.fill(); ctx.lineWidth = 2 * u; ctx.strokeStyle = "#fff"; ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = `bold ${12 * u}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(String(t.n), t.x, t.y + 2 * u);
+  });
 }
 const toImg = (cx, cy) => [(cx * devicePixelRatio - view.x) / view.s, (cy * devicePixelRatio - view.y) / view.s];
 cv.addEventListener("wheel", e => {
@@ -255,6 +288,10 @@ window.addEventListener("mouseup", e => {
     const n = Math.max(0, ...refs.map(r => r.n)) + 1;
     refs.push({ n, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, lat: "", lon: "", crop: null, auto: false });
     setMode(null); renderRefs(); draw();
+  } else if (mode === "stake") {
+    const n = Math.max(0, ...stakes.map(t => t.n)) + 1;
+    stakes.push({ n, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, lat: "", lon: "", crop: null, auto: false, 確かさ_m: 10, 理由: "" });
+    setMode(null); renderStakes(); draw();
   } else if (mode === "pen") {
     const d = hiddenCanvas.getContext("2d").getImageData(Math.floor(x), Math.floor(y), 1, 1).data;
     const mx = Math.max(d[0], d[1], d[2]), mn = Math.min(d[0], d[1], d[2]);
@@ -273,10 +310,11 @@ window.addEventListener("resize", resize);
 
 function setMode(m) {
   mode = m;
-  cv.classList.toggle("add", m === "add" || m === "pen");
+  cv.classList.toggle("add", m === "add" || m === "pen" || m === "stake");
   $("add").classList.toggle("on", m === "add");
+  $("sadd").classList.toggle("on", m === "stake");
   $("pickpen").classList.toggle("on", m === "pen");
-  const msg = m === "add" ? "写真の、位置が分かる場所をクリック" : m === "pen" ? "写真の、ペンの線の上をクリック"
+  const msg = m === "add" ? "写真の、位置が分かる場所をクリック" : m === "stake" ? "写真の、杭の場所（▲）をクリック" : m === "pen" ? "写真の、ペンの線の上をクリック"
     : m && m.pick ? `点 ${m.pick} の場所を、右の地図でクリック` : "";
   $("mode").textContent = msg; $("mode").style.display = msg ? "block" : "none";
   renderRefs();
@@ -284,7 +322,7 @@ function setMode(m) {
 
 // ---------------- 地図 ----------------
 const map = new maplibregl.Map({
-  container: "map", center: [139.7, 36.5], zoom: 8,
+  container: "map", center: [140.68, 36.74], zoom: 11,
   style: { version: 8,
     sources: {
       photo: { type: "raster", tiles: [`${GSI}/seamlessphoto/{z}/{x}/{y}.jpg`], tileSize: 256, maxzoom: 18, attribution: ATTR },
@@ -361,11 +399,12 @@ async function loadExistingList() {
     list.map(p => `<option value="${esc(p.id)}">${esc(p.name)}（${esc((p.created || "").replace("T", " "))}）</option>`).join("");
 }
 async function openPhoto(meta) {
-  photo = meta; refs = meta.refs || []; polys = [];
+  photo = meta; refs = meta.refs || []; polys = []; stakes = meta.stakes || [];
   await new Promise((ok, ng) => { img.onload = ok; img.onerror = ng; img.src = meta.image; });
   hiddenCanvas.width = img.width; hiddenCanvas.height = img.height;
   hiddenCanvas.getContext("2d").drawImage(img, 0, 0);
-  ["detect", "add", "georef", "pickpen", "ocr"].forEach(id => $(id).disabled = false);
+  ["detect", "add", "georef", "pickpen", "ocr", "sdetect", "sadd", "ssave", "discard"].forEach(id => $(id).disabled = false);
+  $("s-result").innerHTML = ""; $("s-msg").textContent = ""; renderStakes(); renderMapStakes([]);
   $("extract").disabled = !meta.georef;
   $("geo-result").innerHTML = ""; $("ex-result").innerHTML = "";
   if (meta.georef && meta.georef.datum) $("datum").value = meta.georef.datum;
@@ -387,6 +426,18 @@ $("existing").addEventListener("change", async e => {
   if (!e.target.value) return;
   await openPhoto(await (await fetch(`/api/oldphotos/${e.target.value}`)).json());
 });
+
+$("discard").onclick = async () => {
+  if (!photo) return;
+  if (!confirm(`「${photo.name}」を片付けますか？
+写真と、この写真から作った境界・等高線・公図・境界の候補を、画面から外します。
+（消さずに data\_片付けた写真 に移すので、あとで戻せます）`)) return;
+  const r = await fetch(`/api/oldphotos/${photo.id}/archive`, { method: "POST" });
+  const b = await r.json();
+  if (!r.ok) { alert(b.detail); return; }
+  alert(`片付けました（${b.moved.length} 個のファイル${b.stakes ? `、写真の杭 ${b.stakes} 本` : ""}）`);
+  location.href = "/georef?t=" + Date.now();
+};
 
 // ---------------- 2. 基準点 ----------------
 $("detect").onclick = async () => {
@@ -453,7 +504,7 @@ function renderRefs() {
     const bad = !!r.suspect;
     const res = r.residual_m != null ? `<span class="res ${bad ? "bad" : ""}" title="計算した位置と、入力した緯度経度の差">ずれ ${r.residual_m} m${bad ? "（まずここを確認）" : ""}</span>` : "";
     return `<div class="ref${r.n === hoverN ? " hover" : ""}" data-n="${r.n}">
-      <div class="top"><span class="num">${r.n}</span>${r.auto ? "自動で見つけた点" : "手で足した点"}${r.from_map ? "・地図で指定" : ""}${res}</div>
+      <div class="top"><span class="num">${r.n}</span>${r.auto ? "自動で見つけた点" : r.phone ? `スマホで置いた点${r.how === "GPS" ? "・GPSで測った" : r.how === "手入力" ? "・手で打った" : ""}` : "手で足した点"}${r.from_map ? "・地図で指定" : ""}${res}</div>
       ${r.crop ? `<img src="${esc(r.crop)}" alt="手書きの緯度経度">` : ""}
       ${r.ocr_raw != null ? `<div class="ocr-raw">読み取り：${esc(r.ocr_raw || "（読めませんでした）")}${r.ocr_note ? `　${esc(r.ocr_note)}` : ""}</div>` : ""}
       <label><span>緯度</span><input data-k="lat" class="${r.ocr_lat ? "ocr" : ""}" title="${r.ocr_lat ? "読み取った候補です。手書きと見比べて確かめてください" : ""}" value="${esc(r.lat)}" placeholder="例 36.6960 または 36°41′45″" autocomplete="off"></label>
@@ -721,7 +772,7 @@ $("extract").onclick = async () => {
   $("ex-result").innerHTML = body.count
     ? `<b>境界 ${body.count} か所</b>、書き込み ${body.memos} か所<br>${areas}` +
       (body.archived && body.archived.length ? `<br><span style="color:#C9D6C8">前に取り出した結果 ${body.archived.length} 件は片付けました（入力済みの名前・地番は、同じ場所の境界に引き継いでいます）。</span>` : "") +
-      `<br><a href="/">→ 地図で名前・地番を入力する</a>`
+      `<br><a href="/start">→ 地図で名前・地番を入力する</a>`
     : `境界が見つかりませんでした。線が閉じているか、ペンの色が合っているかを確かめてください。`;
   const gj = await (await fetch(`/data/boundaries/${encodeURIComponent(body.name)}.geojson`)).json();
   if (map.getSource("extracted")) map.getSource("extracted").setData(gj);
@@ -730,6 +781,127 @@ $("extract").onclick = async () => {
     map.addLayer({ id: "extracted-fill", type: "fill", source: "extracted", paint: { "fill-color": "#FF3D7A", "fill-opacity": 0.25 } });
     map.addLayer({ id: "extracted-line", type: "line", source: "extracted", paint: { "line-color": "#FF3D7A", "line-width": 3 } });
   }
+};
+
+// ---------------- 7. 境界の杭（青い▲） ----------------
+const REASONS = ["遠い・時間が足りない", "急な斜面・がけ", "やぶ・倒木", "よその土地を通る", "杭が見つからない", "その他"];
+const SURE = [[5, "±5m くらい"], [10, "±10m くらい"], [20, "±20m くらい"], [50, "±50m くらい"]];
+const fmtM = v => v == null ? "?" : v < 10 ? Number(v).toFixed(1) : String(Math.round(v));
+
+$("sdetect").onclick = async () => {
+  $("sdetect").disabled = true; $("sdetect").textContent = "探しています…";
+  const r = await fetch(`/api/oldphotos/${photo.id}/stakes/detect`, { method: "POST" });
+  $("sdetect").disabled = false; $("sdetect").textContent = "青い▲を探す";
+  if (!r.ok) { alert((await r.json()).detail); return; }
+  stakes = (await r.json()).stakes.map(t => ({ ...t, 確かさ_m: 10, 理由: "" }));
+  $("s-result").innerHTML = "";
+  if (!stakes.length) { $("s-msg").textContent = "青い▲が見つかりませんでした。「写真に▲を足す」で手で指定できます。"; renderStakes(); draw(); return; }
+  renderStakes(); draw();
+  if (stakes.some(t => t.crop) && ocrReady) readStakeNumbers();
+};
+$("sadd").onclick = () => setMode(mode === "stake" ? null : "stake");
+
+async function readStakeNumbers() {
+  $("s-msg").textContent = "▲の横の数字を読んでいます…";
+  try {
+    const r = await fetch(`/api/oldphotos/${photo.id}/stakes/ocr`, { method: "POST" });
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail);
+    let filled = 0;
+    for (const x of body.stakes) {
+      const t = stakes.find(t => t.n === x.n);
+      if (!t) continue;
+      t.ocr_raw = x.raw || "";
+      if (x.lat && !String(t.lat).trim()) { t.lat = x.lat; t.ocr_lat = true; filled++; }
+      if (x.lon && !String(t.lon).trim()) { t.lon = x.lon; t.ocr_lon = true; filled++; }
+    }
+    $("s-msg").innerHTML = filled ? `読み取った数字を入れました。<b>黄色の欄</b>は、手書きと見比べて確かめてください。` : "数字は読めませんでした。手で入れてください。";
+  } catch (err) { $("s-msg").innerHTML = `<span style="color:#FFB3C8">${esc(err.message)}</span>`; }
+  renderStakes();
+}
+
+function renderStakes() {
+  const box = $("stakes");
+  if (!stakes.length) { box.innerHTML = ""; return; }
+  box.innerHTML = stakes.map(t => {
+    const noNum = !String(t.lat).trim() && !String(t.lon).trim();
+    const res = t.result ? `<span class="res">${t.result.ずれ_m != null ? `ずれ ${fmtM(t.result.ずれ_m)} m` : ""}</span>` : "";
+    return `<div class="ref${t.n === hoverS ? " hover" : ""}" data-s="${t.n}">
+      <div class="top"><span class="tri"><b>${t.n}</b></span>${t.auto ? "自動で見つけた▲" : "手で足した▲"}${res}</div>
+      ${t.crop ? `<img src="${esc(t.crop)}" alt="手書きの緯度経度">` : ""}
+      ${t.ocr_raw != null ? `<div class="ocr-raw">読み取り：${esc(t.ocr_raw || "（読めませんでした）")}</div>` : ""}
+      ${t.result && t.result.写真との差_m > 20 ? `<div class="hint-bad">写真の▲の場所と、書いた緯度・経度が <b>${fmtM(t.result.写真との差_m)} m</b> 離れています。数字の書き間違い・読み違いか、▲を描いた場所がちがっていないか確かめてください。</div>` : ""}
+      <label><span>緯度</span><input data-k="lat" class="${t.ocr_lat ? "ocr" : ""}" value="${esc(t.lat)}" placeholder="例 36.6960（行けなかった杭は空）" autocomplete="off"></label>
+      <label><span>経度</span><input data-k="lon" class="${t.ocr_lon ? "ocr" : ""}" value="${esc(t.lon)}" placeholder="例 140.6740" autocomplete="off"></label>
+      ${noNum ? `<div class="nonum"><b>数字なし＝行けなかった杭</b>（▲の場所を使います）
+          <label><span style="width:auto">理由</span><select data-k="理由">${REASONS.map(r => `<option ${r === t.理由 ? "selected" : ""}>${esc(r)}</option>`).join("")}</select></label>
+          <label><span style="width:auto">確かさ</span><select data-k="確かさ_m">${SURE.map(([v, s]) => `<option value="${v}" ${v === Number(t.確かさ_m) ? "selected" : ""}>${s}</option>`).join("")}</select></label></div>`
+        : `<label><span style="width:auto">誤差</span><input data-k="誤差_m" inputmode="decimal" value="${esc(t.誤差_m ?? "")}" placeholder="測ったときの誤差 m（分かれば）" autocomplete="off"></label>`}
+      <div class="btns"><button data-act="show">写真で見る</button><button data-act="del">削除</button></div>
+    </div>`;
+  }).join("");
+  box.querySelectorAll(".ref").forEach(div => {
+    const t = stakes.find(x => x.n === Number(div.dataset.s));
+    div.addEventListener("mouseenter", () => { hoverS = t.n; draw(); });
+    div.addEventListener("mouseleave", () => { hoverS = null; draw(); });
+    div.querySelectorAll("input, select").forEach(inp => inp.addEventListener("change", () => {
+      const k = inp.dataset.k;
+      let v = inp.value.normalize("NFKC").trim();
+      // 「36.6960, 140.6740」と緯度の欄にまとめて貼り付けたら、分けて入れる
+      const m = v.match(/^([\d.]+)\s*[,、\s]\s*([\d.]+)$/);
+      if (k === "lat" && m) { t.lat = m[1]; t.lon = m[2]; }
+      else if (k === "誤差_m") t.誤差_m = v === "" ? null : Number(v);
+      else if (k === "確かさ_m") t.確かさ_m = Number(v);
+      else t[k] = v;
+      if (k === "lat" || k === "lon") t["ocr_" + k] = false;
+      delete t.result;
+      renderStakes();  // 数字の有り無しで、欄の出し方が変わる
+    }));
+    div.querySelector('[data-act="show"]').onclick = () => {
+      view.s = Math.max(view.s, 1); view.x = cv.width / 2 - t.x * view.s; view.y = cv.height / 2 - t.y * view.s; draw();
+    };
+    div.querySelector('[data-act="del"]').onclick = () => { stakes = stakes.filter(x => x !== t); hoverS = null; renderStakes(); draw(); };
+  });
+}
+
+const stakeMarkers = [];
+function renderMapStakes(list) {
+  stakeMarkers.splice(0).forEach(m => m.remove());
+  list.forEach(x => {
+    const el = document.createElement("div");
+    el.className = `map-stake k-${x.記録}`;
+    el.title = `▲${x.n}${x.ずれ_m != null ? `：赤い線から ${fmtM(x.ずれ_m)} m` : ""}`;
+    stakeMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([x.lon, x.lat]).addTo(map));
+  });
+}
+
+$("ssave").onclick = async () => {
+  if (!stakes.length) { $("s-result").textContent = "まだ▲がありません。「青い▲を探す」か「写真に▲を足す」を押してください。"; return; }
+  if (stakes.some(t => t.誤差_m != null && Number.isNaN(Number(t.誤差_m)))) { $("s-result").textContent = "誤差は数字で入れてください"; return; }
+  $("s-result").textContent = "保存しています…";
+  const body = { stakes: stakes.map(({ n, x, y, lat, lon, 誤差_m, 理由, 確かさ_m, crop, auto }) =>
+    ({ n, x, y, lat: String(lat || ""), lon: String(lon || ""), 誤差_m: 誤差_m == null || 誤差_m === "" ? null : Number(誤差_m), 理由: 理由 || "", 確かさ_m: Number(確かさ_m) || 10, crop, auto: !!auto })) };
+  const r = await fetch(`/api/oldphotos/${photo.id}/stakes/save`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  const b = await r.json();
+  if (!r.ok) { $("s-result").innerHTML = `<span style="color:#FFB3C8">${esc(b.detail)}</span>`; return; }
+  b.stakes.forEach(x => { const t = stakes.find(t => t.n === x.n); if (t) t.result = x; });
+  renderStakes(); renderMapStakes(b.stakes);
+  const avg = a => a.reduce((p, q) => p + q, 0) / a.length;
+  const went = b.stakes.filter(x => x.記録 === "写真" && x.ずれ_m != null);
+  const not = b.stakes.filter(x => x.記録 === "行けない" && x.ずれ_m != null);
+  const gaps = b.stakes.filter(x => x.写真との差_m != null).map(x => x.写真との差_m);
+  let html = `<b>杭 ${b.stakes.length} 本を保存しました</b>（地図の画面の「境界の杭」にも出ます）`;
+  if (!b.has_lines) html += `<div class="s-sum">この写真の赤い線がまだ無いので、ずれは出せません。先に「6 赤い線を取り出す」を押してから、もう一度保存してください。</div>`;
+  else {
+    html += `<div class="s-sum">`;
+    if (went.length) html += `測った杭 ${went.length} 本：赤い線とのずれ 平均 <b>${fmtM(avg(went.map(x => x.ずれ_m)))} m</b>・いちばん大きい ${fmtM(Math.max(...went.map(x => x.ずれ_m)))} m`;
+    if (not.length) html += `${went.length ? "<br>" : ""}<span style="color:#C9D6C8">行けなかった杭 ${not.length} 本：ずれ 平均 ${fmtM(avg(not.map(x => x.ずれ_m)))} m（参考。▲の場所から出したので、上とは分けています）</span>`;
+    html += `</div>`;
+  }
+  if (gaps.length) html += `<div class="hint" style="margin-top:4px">写真の▲の場所と、書いた緯度・経度の差：平均 ${fmtM(avg(gaps))} m（写真の位置合わせの確かさの目安）</div>`;
+  $("s-result").innerHTML = html + `<a href="/start">→ 地図で見る</a>`;
 };
 
 resize(); loadExistingList(); renderRefs();

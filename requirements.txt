@@ -11,3 +11,4 @@ pypdfium2>=4.30
 scikit-image>=0.24
 scipy>=1.11
 rapidocr_onnxruntime>=1.2
+pywebview>=5.3

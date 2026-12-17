@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="ヤマシッペ アイコン案C 等高線と境界">
+<rect x="32" y="32" width="448" height="448" rx="100" fill="#163A26"/>
+<g transform="translate(32 32)">
+<g fill="none" stroke="#C9E6A8" stroke-linejoin="round">
+<path d="M40 214 C 40 120, 130 52, 236 58 C 340 64, 410 140, 404 236 C 398 336, 312 404, 210 398 C 110 392, 40 312, 40 214 Z" stroke-width="5" stroke-opacity="0.45"/>
+<path d="M84 218 C 84 146, 152 96, 232 100 C 312 104, 364 160, 360 232 C 356 306, 294 356, 218 352 C 142 348, 84 290, 84 218 Z" stroke-width="5" stroke-opacity="0.6"/>
+<path d="M128 220 C 128 170, 174 138, 228 140 C 284 142, 318 180, 316 228 C 314 276, 272 310, 222 308 C 170 306, 128 268, 128 220 Z" stroke-width="7" stroke-opacity="0.85"/>
+<path d="M172 222 C 172 196, 196 178, 226 180 C 256 182, 274 202, 272 226 C 270 250, 248 266, 222 264 C 194 262, 172 246, 172 222 Z" stroke-width="5" stroke-opacity="0.95"/>
+</g>
+<path d="M226 120 L 330 168 L 352 300 L 226 252 Z" fill="#FF4D94" fill-opacity="0.22" stroke="#FF4D94" stroke-width="9" stroke-linejoin="round"/>
+<g fill="#4FB3FF" stroke="#163A26" stroke-width="5">
+<circle cx="226" cy="120" r="16"/>
+<circle cx="352" cy="300" r="16"/>
+</g>
+</g>
+</svg>

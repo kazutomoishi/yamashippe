@@ -60,7 +60,7 @@ def decode(png_bytes: bytes) -> np.ndarray:
 class Fetcher:
     def __init__(self) -> None:
         self.s = requests.Session()
-        self.s.headers["User-Agent"] = "yamashirube-prototype/0.1 (local test)"
+        self.s.headers["User-Agent"] = "yamashippe-prototype/0.1 (local test)"
         self.cache: dict[tuple, np.ndarray | None] = {}
         self.used: dict[str, int] = {}
 

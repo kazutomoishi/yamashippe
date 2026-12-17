@@ -1,0 +1,760 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0A2116">
+<title>ヤマシッペ</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/favicon.png">
+<link rel="apple-touch-icon" href="/static/icon-maskable-192.png">
+<link rel="stylesheet" href="/static/vendor/maplibre-gl.css">
+<script src="/static/vendor/maplibre-gl.js"></script>
+<style>
+  :root { --forest:#10261B; --paper:#F3F0E6; --pink:#FF3D7A; --leaf:#9CC48A; --ink:#142218; --muted:#4B574E; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; height:100%; overflow:hidden; font-family:"Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif; background:var(--forest); color:var(--ink); }
+  #map { position:absolute; inset:0; background:#fff; }
+  #top { position:absolute; left:8px; right:8px; top:calc(8px + env(safe-area-inset-top)); display:flex; gap:6px; align-items:flex-start; pointer-events:none; }
+  #status { pointer-events:auto; background:rgba(16,38,27,.9); color:var(--paper); border-radius:10px; padding:8px 12px; font-size:14px; line-height:1.5; flex:1; min-width:0; }
+  #status b { font-size:18px; }
+  #status .sub { font-size:12px; color:#C9D6C8; }
+  #net { pointer-events:auto; background:rgba(16,38,27,.9); color:var(--leaf); border-radius:10px; padding:8px 10px; font-size:12px; white-space:nowrap; }
+  #net.off { color:#FFD9A8; }
+  #bottom { position:absolute; left:0; right:0; bottom:0; padding:8px 8px calc(10px + env(safe-area-inset-bottom)); display:flex; gap:8px; }
+  .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { bottom:calc(74px + env(safe-area-inset-bottom)); }
+  .big { flex:1 1 0; min-width:0; padding:0 4px; min-height:56px; border:0; border-radius:12px; font-size:16px; font-weight:700; background:var(--paper); color:var(--forest); box-shadow:0 2px 6px rgba(0,0,0,.4); }
+  .big.main { background:var(--pink); color:#fff; }
+  .big.on { background:#2F6B45; color:#fff; }
+  .badge { display:inline-block; min-width:20px; padding:0 6px; margin-left:4px; border-radius:10px; background:var(--pink); color:#fff; font-size:13px; line-height:20px; }
+  #sheet { position:absolute; left:0; right:0; bottom:0; max-height:78%; overflow:auto; background:var(--paper); border-radius:16px 16px 0 0; padding:16px 16px calc(16px + env(safe-area-inset-bottom)); box-shadow:0 -4px 16px rgba(0,0,0,.4); display:none; z-index:10; }
+  #sheet.open { display:block; }
+  #sheet h2 { font-size:18px; margin:0 0 10px; display:flex; align-items:center; }
+  #sheet h2 .x { margin-left:auto; border:0; background:none; font-size:28px; line-height:1; color:var(--muted); padding:0 4px; }
+  #sheet h3 { font-size:14px; margin:16px 0 6px; color:var(--muted); }
+  #sheet label.f { display:block; font-size:13px; margin:10px 0 0; color:var(--muted); }
+  #sheet input[type=text], #sheet select { width:100%; font-size:17px; padding:10px; border:1px solid #9AA79C; border-radius:8px; background:#fff; margin-top:4px; }
+  .opt { display:flex; align-items:center; gap:10px; padding:12px; border:2px solid #C9C3B2; border-radius:10px; margin-top:8px; font-size:15px; background:#fff; }
+  .opt.sel { border-color:#2F6B45; background:#EAF3E4; }
+  .opt input { width:22px; height:22px; }
+  .act { width:100%; min-height:52px; margin-top:10px; border:0; border-radius:10px; font-size:16px; font-weight:700; background:var(--forest); color:#fff; }
+  .act.sub { background:#E7E3D6; color:var(--forest); }
+  .act.pink { background:var(--pink); }
+  .act:disabled { opacity:.45; }
+  .msg { font-size:14px; line-height:1.6; margin-top:8px; }
+  .warn { color:#B5534A; }
+  .ok { color:#2F6B45; font-weight:700; }
+  .row2 { display:flex; gap:8px; } .row2 > * { flex:1; }
+  .chk { display:flex; align-items:center; gap:10px; font-size:15px; padding:8px 0; }
+  .chk input { width:22px; height:22px; }
+  .note { font-size:12px; color:var(--muted); line-height:1.6; margin-top:6px; }
+  .pin { width:18px; height:18px; border-radius:50%; border:3px solid #fff; box-shadow:0 1px 3px rgba(0,0,0,.6); }
+  .pin.k-GPS { background:#2FBF5A; } .pin.k-数字 { background:#1E90FF; } .pin.k-写真 { background:#9B59D0; }
+  .pin.k-行けない { background:transparent; border:3px dashed #fff; outline:2px solid #555; }
+  .pin.pending { outline:3px solid var(--pink); }
+  .pin.new { background:var(--pink); }
+  #tip { position:absolute; left:50%; top:calc(90px + env(safe-area-inset-top)); transform:translateX(-50%); background:var(--pink); color:#fff; font-weight:700; padding:10px 16px; border-radius:10px; display:none; z-index:5; font-size:15px; }
+  #editor { position:fixed; inset:0; background:#1b1b1b; display:none; z-index:8; }
+  #editor.open { display:block; }
+  #ed-cv { position:absolute; inset:0; width:100%; height:100%; touch-action:none; }
+  #ed-top { position:absolute; left:6px; right:6px; top:calc(6px + env(safe-area-inset-top)); display:flex; gap:6px; }
+  .tool { flex:1 1 0; min-width:0; min-height:48px; border:0; border-radius:10px; font-size:14px; font-weight:700; background:var(--paper); color:var(--forest); }
+  .tool.on { background:#2F6B45; color:#fff; }
+  #ed-info { position:absolute; left:8px; right:8px; top:calc(62px + env(safe-area-inset-top)); background:rgba(16,38,27,.88); color:var(--paper); border-radius:8px; padding:6px 10px; font-size:13px; line-height:1.5; }
+  #ed-bottom { position:absolute; left:0; right:0; bottom:0; padding:8px 8px calc(10px + env(safe-area-inset-bottom)); display:flex; gap:8px; }
+  .list-row { display:flex; gap:8px; align-items:center; padding:10px 0; border-bottom:1px solid #DDD6C4; font-size:15px; }
+  .list-row small { color:var(--muted); display:block; font-size:12px; }
+  .list-row .d { margin-left:auto; font-weight:700; white-space:nowrap; }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="top">
+  <div id="status">現在地：まだ測っていません<div class="sub">下の「現在地」を押すと、GPSで場所を出します</div></div>
+  <div id="net">…</div>
+</div>
+<div id="tip">杭の場所を地図で押してください</div>
+<div id="bottom">
+  <button class="big" id="b-gps">現在地</button>
+  <button class="big main" id="b-stake">杭を記録</button>
+  <button class="big" id="b-photo">写真</button>
+  <button class="big" id="b-menu">メニュー</button>
+</div>
+<div id="editor">
+  <canvas id="ed-cv"></canvas>
+  <div id="ed-top">
+    <button class="tool" data-mode="pen">✎ 赤い線</button><button class="tool" data-mode="point">● 目印</button><button class="tool" data-mode="move">✋ 動かす</button><button class="tool" id="ed-undo">↶ 戻す</button>
+  </div>
+  <div id="ed-info"></div>
+  <div id="ed-bottom"><button class="big" id="ed-cancel">やめる</button><button class="big main" id="ed-save">保存へ</button></div>
+</div>
+<div id="sheet"></div>
+
+<script>
+// ---------------- 準備 ----------------
+const $ = id => document.getElementById(id);
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtM = v => v == null ? "?" : v < 10 ? Number(v).toFixed(1) : String(Math.round(v));
+const store = {  // スマホの中の小さな保存場所（使えないときも止まらないように）
+  get(k, d) { try { const v = localStorage.getItem("yamashippe." + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
+  set(k, v) { try { localStorage.setItem("yamashippe." + k, JSON.stringify(v)); } catch (_) {} },
+};
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+const ATTR = '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">国土地理院</a>';
+const T = l => `${location.origin}/tiles/${l}/{z}/{x}/{y}`;
+const area = store.get("area", null);
+const BASES = [["photo", "今の航空写真"], ["pale", "淡色地図"], ["old1974", "1974〜78年"], ["old1961", "1961〜69年"]];
+// スマホに保存するタイル：[地図の名前（/tiles/◯◯）, いちばん細かい段階]
+const SAVE_LAYERS = [["photo", 18], ["pale", 18], ["1974", 17], ["1961", 17]];  // 保存した範囲 {bbox, minz, maxz, tiles, time}
+
+const map = new maplibregl.Map({
+  container: "map",
+  center: area ? [(area.bbox[0] + area.bbox[2]) / 2, (area.bbox[1] + area.bbox[3]) / 2] : [140.68, 36.74],
+  zoom: area ? 15 : 11,
+  attributionControl: { compact: true },
+  style: { version: 8,
+    sources: {
+      photo: { type: "raster", tiles: [T("photo")], tileSize: 256, maxzoom: 18, attribution: ATTR },
+      pale: { type: "raster", tiles: [T("pale")], tileSize: 256, maxzoom: 18, attribution: ATTR },
+      old1974: { type: "raster", tiles: [T("1974")], tileSize: 256, maxzoom: 17, attribution: ATTR },
+      old1961: { type: "raster", tiles: [T("1961")], tileSize: 256, maxzoom: 17, attribution: ATTR },
+    },
+    layers: BASES.map(([id]) => ({ id, type: "raster", source: id, layout: { visibility: id === "photo" ? "visible" : "none" } })),
+  },
+});
+map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+
+// ---------------- つながっているか ----------------
+function showNet() {
+  const on = navigator.onLine;
+  $("net").textContent = on ? "PCにつながる" : "圏外";
+  $("net").classList.toggle("off", !on);
+}
+window.addEventListener("online", () => { showNet(); checkPC(); });
+window.addEventListener("offline", showNet);
+let pcOK = false;
+async function checkPC() {
+  try {
+    const r = await fetch("/api/stakes", { cache: "no-store", signal: AbortSignal.timeout(3000) });
+    pcOK = r.ok;
+  } catch (_) { pcOK = false; }
+  $("net").textContent = pcOK ? "PCにつながる" : navigator.onLine ? "PCにつながらない" : "圏外";
+  $("net").classList.toggle("off", !pcOK);
+  updatePendingBadge();
+}
+
+// ---------------- データ（境界・杭・等高線・公図） ----------------
+let data = null;
+let bndFeatures = [];
+const stakeMarkers = [];
+async function loadData() {
+  const q = area ? `?bbox=${area.bbox.join(",")}` : "";
+  try {
+    const r = await fetch(`/api/mobile/data${q}`);
+    if (!r.ok) throw new Error();
+    data = await r.json();
+  } catch (_) {
+    data = null;
+  }
+  if (!data) { $("status").innerHTML = `データがありません<div class="sub">家のWi-FiでPCにつないで、メニューの「この範囲を保存」を押してください</div>`; return; }
+  bndFeatures = data.boundaries.features;
+  const add = (id, gj, layers) => {
+    if (map.getSource(id)) { map.getSource(id).setData(gj); return; }
+    map.addSource(id, { type: "geojson", data: gj });
+    layers.forEach(l => map.addLayer({ ...l, source: id, layout: { ...(l.layout || {}), visibility: show[id] === false ? "none" : "visible" } }));
+  };
+  add("contours", data.contours, [{ id: "contours", type: "line", paint: { "line-color": "#F2C48D", "line-opacity": 0.85, "line-width": ["match", ["get", "種類"], "計曲線", 1.6, 0.7] } }]);
+  add("kozu", data.kozu, [{ id: "kozu", type: "line", paint: { "line-color": "#FFFFFF", "line-width": 1, "line-opacity": 0.8 } },
+                          { id: "kozu-fill", type: "fill", paint: { "fill-color": "#FFFFFF", "fill-opacity": 0.01 } }]);
+  add("bnd", data.boundaries, [{ id: "bnd-fill", type: "fill", paint: { "fill-color": "#FF3D7A", "fill-opacity": 0.2 } },
+                               { id: "bnd-line", type: "line", paint: { "line-color": "#FF3D7A", "line-width": 3.5 } }]);
+  renderStakes();
+  if (!myPos) $("status").innerHTML = `境界 ${bndFeatures.length} か所・杭 ${data.stakes.features.length} 本<div class="sub">${area ? `保存した範囲（${esc(area.time)}）` : "範囲はまだ保存していません"}</div>`;
+}
+const show = store.get("show", {});
+
+// 境界・公図を押したら、名前と地番を出す
+map.on("click", e => {
+  if (picking) return;
+  const hit = map.queryRenderedFeatures(e.point, { layers: ["bnd-fill", "kozu-fill"].filter(l => map.getLayer(l)) })[0];
+  if (!hit) return;
+  const p = hit.properties;
+  const html = hit.layer.id === "bnd-fill"
+    ? `<b>${esc(p["所有者"] || `境界 ${p["番号"]}`)}</b><br>地番 ${esc(p["地番"] || "—")}<br>${esc(p["状態"] || "")}`
+    : `公図 地番 <b>${esc(p["地番"])}</b><br>${esc([p["大字名"], p["小字名"]].filter(x => x && x !== "null").join(" "))}`;
+  new maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<div style="font-size:14px;line-height:1.6">${html}</div>`).addTo(map);
+});
+
+// ---------------- 杭（PCにあるもの＋スマホで記録して、まだ送っていないもの） ----------------
+const KIND_TEXT = { "GPS": "GPSで測った", "数字": "受信機などの数字", "写真": "古い写真に書いた数字", "行けない": "行けなかった" };
+const pending = () => store.get("pending", []);
+function renderStakes() {
+  stakeMarkers.splice(0).forEach(m => m.remove());
+  const list = [...(data ? data.stakes.features : []).map(f => ({ ...f.properties, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] })),
+                ...pending().map(p => ({ ...p, pending: true }))];
+  if (show.stakes === false) return;
+  list.forEach(s => {
+    const el = document.createElement("div");
+    el.className = `pin k-${s["記録"]}${s.pending ? " pending" : ""}`;
+    el.addEventListener("click", ev => {
+      ev.stopPropagation();
+      const near = nearestBoundary(s.lon, s.lat);
+      new maplibregl.Popup({ offset: 12 }).setLngLat([s.lon, s.lat]).setHTML(`<div style="font-size:14px;line-height:1.6"><b>${esc(s["名前"] || "杭")}</b>${s.pending ? "（まだPCに送っていません）" : ""}<br>${esc(KIND_TEXT[s["記録"]] || "")}・誤差 ±${fmtM(Math.max(s["誤差_m"] || 0, s["ばらつき_m"] || 0))} m${near ? `<br>境界の線まで <b>${fmtM(near.d)} m</b>` : ""}${s["理由"] ? `<br>${esc(s["理由"])}` : ""}</div>`).addTo(map);
+    });
+    stakeMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([s.lon, s.lat]).addTo(map));
+  });
+}
+async function updatePendingBadge() {
+  const n = pending().length + await photoCount();
+  $("b-menu").innerHTML = `メニュー${n ? `<span class="badge">${n}</span>` : ""}`;
+}
+
+/** いちばん近い境界の線までの距離（m） */
+function nearestBoundary(lon, lat) {
+  const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540;
+  let best = null;
+  for (const f of bndFeatures) {
+    const g = f.geometry, polys = g.type === "MultiPolygon" ? g.coordinates : [g.coordinates];
+    for (const poly of polys) for (const ring of poly) for (let i = 1; i < ring.length; i++) {
+      const ax = (ring[i - 1][0] - lon) * kx, ay = (ring[i - 1][1] - lat) * ky;
+      const dx = (ring[i][0] - lon) * kx - ax, dy = (ring[i][1] - lat) * ky - ay, L = dx * dx + dy * dy;
+      const t = L ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L)) : 0;
+      const d = Math.hypot(ax + t * dx, ay + t * dy);
+      if (!best || d < best.d) best = { d, f };
+    }
+  }
+  return best;
+}
+
+// ---------------- 現在地（GPS） ----------------
+let watchId = null, myPos = null, follow = true;
+function circle(lon, lat, r) {  // 誤差の円
+  const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540, pts = [];
+  for (let i = 0; i <= 48; i++) { const a = i / 48 * 2 * Math.PI; pts.push([lon + r * Math.cos(a) / kx, lat + r * Math.sin(a) / ky]); }
+  return { type: "Feature", geometry: { type: "Polygon", coordinates: [pts] }, properties: {} };
+}
+function drawMe() {
+  const fc = myPos ? { type: "FeatureCollection", features: [circle(myPos.lon, myPos.lat, myPos.acc), { type: "Feature", geometry: { type: "Point", coordinates: [myPos.lon, myPos.lat] }, properties: {} }] } : { type: "FeatureCollection", features: [] };
+  if (map.getSource("me")) { map.getSource("me").setData(fc); return; }
+  map.addSource("me", { type: "geojson", data: fc });
+  map.addLayer({ id: "me-acc", type: "fill", source: "me", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#1E90FF", "fill-opacity": 0.15 } });
+  map.addLayer({ id: "me-dot", type: "circle", source: "me", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 8, "circle-color": "#1E90FF", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
+}
+function startGPS() {
+  if (!navigator.geolocation) { $("status").innerHTML = `このスマホではGPSが使えません`; return; }
+  if (!window.isSecureContext) { $("status").innerHTML = `この開き方ではGPSが使えません<div class="sub">Chrome の設定（はじめの準備）を確かめてください</div>`; return; }
+  $("b-gps").classList.add("on"); follow = true;
+  $("status").innerHTML = `現在地を探しています…<div class="sub">空の開けた所だと早く見つかります</div>`;
+  watchId = navigator.geolocation.watchPosition(p => {
+    myPos = { lon: p.coords.longitude, lat: p.coords.latitude, acc: p.coords.accuracy };
+    drawMe();
+    if (follow) { map.easeTo({ center: [myPos.lon, myPos.lat], zoom: Math.max(map.getZoom(), 16) }); follow = false; }
+    const near = nearestBoundary(myPos.lon, myPos.lat);
+    $("status").innerHTML = (near ? `境界の線まで <b>${fmtM(near.d)} m</b>` : "現在地") +
+      `<div class="sub">GPSの誤差 ±${Math.round(myPos.acc)} m${near && near.f.properties["所有者"] ? `・近い境界：${esc(near.f.properties["所有者"])}` : ""}</div>`;
+  }, err => {
+    $("status").innerHTML = ({ 1: "位置を使う許可がありません", 2: "位置が分かりません", 3: "時間切れです" }[err.code] || err.message) + `<div class="sub">もう一度「現在地」を押してください</div>`;
+    stopGPS();
+  }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+}
+function stopGPS() {
+  if (watchId != null) navigator.geolocation.clearWatch(watchId);
+  watchId = null; $("b-gps").classList.remove("on");
+}
+$("b-gps").onclick = () => {
+  if (watchId == null) startGPS();
+  else if (myPos) { map.easeTo({ center: [myPos.lon, myPos.lat] }); }
+};
+$("b-gps").addEventListener("contextmenu", e => { e.preventDefault(); stopGPS(); });
+
+// ---------------- 下から出る欄 ----------------
+function openSheet(html) { $("sheet").innerHTML = html; $("sheet").classList.add("open"); $("sheet").scrollTop = 0; $("sheet").querySelector(".x").onclick = closeSheet; }
+function closeSheet() { $("sheet").classList.remove("open"); $("sheet").innerHTML = ""; cancelPick(); setTemp(null); if (stopMeasure) stopMeasure(); }
+
+// ---------------- 杭を記録（スマホに保存し、あとでPCに送る） ----------------
+const REASONS = ["遠い・時間が足りない", "急な斜面・がけ", "やぶ・倒木", "よその土地を通る", "杭が見つからない", "その他"];
+const SURE = [[5, "±5m くらい（はっきりした目印のそば）"], [10, "±10m くらい"], [20, "±20m くらい"], [50, "±50m くらい（だいたいの方向だけ）"]];
+let picking = null, tempMarker = null, stopMeasure = null;
+function setTemp(ll) {
+  if (tempMarker) tempMarker.remove();
+  tempMarker = null;
+  if (!ll) return;
+  const el = document.createElement("div"); el.className = "pin new";
+  tempMarker = new maplibregl.Marker({ element: el }).setLngLat(ll).addTo(map);
+}
+function cancelPick() { picking = null; $("tip").style.display = "none"; }
+map.on("click", e => {
+  if (!picking) return;
+  const fn = picking; cancelPick(); fn(e.lngLat);
+});
+
+/** 何回か測り、誤差の小さい測りを重く見て平均する */
+function measure(msg, done) {
+  const pts = [], t0 = Date.now();
+  let fin = false;
+  const finish = () => {
+    if (fin) return; fin = true;
+    clearTimeout(timer); clearTimeout(next);
+    if (!pts.length) { msg.innerHTML = `<span class="warn">位置が分かりませんでした。空の開けた所で、もう一度押してください</span>`; return; }
+    const w = pts.map(c => 1 / Math.max(c.accuracy, 1) ** 2), W = w.reduce((a, b) => a + b, 0);
+    const lat = pts.reduce((a, c, i) => a + c.latitude * w[i], 0) / W, lon = pts.reduce((a, c, i) => a + c.longitude * w[i], 0) / W;
+    const kx = 111320 * Math.cos(lat * Math.PI / 180), ky = 110540;
+    const spread = Math.sqrt(pts.reduce((a, c) => a + ((c.longitude - lon) * kx) ** 2 + ((c.latitude - lat) * ky) ** 2, 0) / pts.length);
+    const acc = 1 / Math.sqrt(W / pts.length);
+    done({ lon, lat, 誤差_m: Math.round(acc * 10) / 10, ばらつき_m: pts.length > 1 ? Math.round(spread * 10) / 10 : null, 回数: pts.length });
+    const near = nearestBoundary(lon, lat);
+    msg.innerHTML = `<span class="ok">${pts.length} 回測りました</span>：誤差 ±${fmtM(acc)} m・ばらつき ${pts.length > 1 ? fmtM(spread) : "?"} m` +
+      (near ? `<br>描いた境界の線まで <b>${fmtM(near.d)} m</b>` : "") +
+      (Math.max(acc, spread) > 30 ? `<br><span class="warn">誤差が大きいです。少し待ってから「測り直す」と良くなることがあります</span>` : "");
+  };
+  // 立ち止まっていると、位置の知らせが来ないことがあるので、1回ずつ「今の位置」を聞きにいく
+  const once = () => navigator.geolocation.getCurrentPosition(p => {
+    if (fin) return;
+    pts.push(p.coords);
+    msg.textContent = `測っています… ${pts.length} / 10 回（今の誤差 ±${Math.round(p.coords.accuracy)} m）。杭の横でじっとしていてください`;
+    if (pts.length >= 10 || Date.now() - t0 > 60000) finish(); else next = setTimeout(once, 800);
+  }, err => {
+    if (fin) return;
+    if (pts.length) { finish(); return; }
+    fin = true; clearTimeout(timer);
+    msg.innerHTML = `<span class="warn">${{ 1: "位置を使う許可がありません", 2: "位置が分かりません", 3: "時間切れです" }[err.code] || esc(err.message)}</span>`;
+  }, { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
+  let next = null;
+  const timer = setTimeout(finish, 60000);
+  msg.textContent = "測っています…";
+  once();
+  return () => { if (!fin) { fin = true; clearTimeout(timer); clearTimeout(next); } };
+}
+
+$("b-stake").onclick = () => {
+  const n = store.get("seq", 0) + 1;
+  let pos = null;
+  openSheet(`<h2>杭を記録<button class="x" aria-label="閉じる">×</button></h2>
+    <label class="f">杭の名前<input type="text" id="s-name" value="杭${n}" autocomplete="off"></label>
+    <label class="opt sel"><input type="radio" name="k" value="GPS" checked> 杭の横にいる（GPSで測る）</label>
+    <label class="opt"><input type="radio" name="k" value="行けない"> 杭まで行けない</label>
+    <div id="w-GPS"><button class="act" id="s-measure">GPSで測る（10回・1分まで）</button><div class="msg" id="s-msg"></div></div>
+    <div id="w-行けない" style="display:none">
+      <label class="f">行けなかった理由<select id="s-reason">${REASONS.map(r => `<option>${esc(r)}</option>`).join("")}</select></label>
+      <button class="act sub" id="s-pick">地図で杭の場所を指す</button><div class="msg" id="s-pmsg">見えている場所、覚えている場所を地図で押します</div>
+      <label class="f">場所のだいたいの確かさ<select id="s-sure">${SURE.map(([v, t]) => `<option value="${v}" ${v === 20 ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+    </div>
+    <label class="f">メモ（杭の種類、目印など）<input type="text" id="s-memo" autocomplete="off"></label>
+    <button class="act pink" id="s-save">スマホに保存</button><div class="msg" id="s-smsg"></div>
+    <div class="note">保存した杭は、家でPCにつないでから「メニュー → PCに送る」で送ります。</div>`);
+  const kind = () => document.querySelector("input[name=k]:checked").value;
+  document.querySelectorAll("input[name=k]").forEach(r => r.onchange = () => {
+    document.querySelectorAll(".opt").forEach(o => o.classList.toggle("sel", o.querySelector("input").checked));
+    $("w-GPS").style.display = kind() === "GPS" ? "" : "none";
+    $("w-行けない").style.display = kind() === "行けない" ? "" : "none";
+  });
+  $("s-measure").onclick = () => {
+    if (!navigator.geolocation || !window.isSecureContext) { $("s-msg").innerHTML = `<span class="warn">この開き方ではGPSが使えません</span>`; return; }
+    if (stopMeasure) stopMeasure();
+    $("s-measure").textContent = "測り直す";
+    stopMeasure = measure($("s-msg"), r => { pos = { kind: "GPS", ...r }; setTemp([r.lon, r.lat]); map.easeTo({ center: [r.lon, r.lat], zoom: Math.max(map.getZoom(), 17) }); });
+  };
+  $("s-pick").onclick = () => {
+    $("sheet").classList.remove("open");
+    $("tip").style.display = "block";
+    picking = ll => {
+      pos = { kind: "行けない", lon: ll.lng, lat: ll.lat };
+      setTemp(ll);
+      const near = nearestBoundary(ll.lng, ll.lat);
+      $("s-pmsg").innerHTML = `<span class="ok">指しました</span>${near ? `。境界の線まで ${fmtM(near.d)} m` : ""}`;
+      $("sheet").classList.add("open");
+    };
+  };
+  $("s-save").onclick = () => {
+    const k = kind();
+    if (!pos || pos.kind !== k) { $("s-smsg").innerHTML = `<span class="warn">${k === "GPS" ? "先に「GPSで測る」を押してください" : "先に「地図で杭の場所を指す」を押してください"}</span>`; return; }
+    const rec = { 名前: $("s-name").value.trim() || `杭${n}`, 記録: k, lon: pos.lon, lat: pos.lat, メモ: $("s-memo").value,
+      誤差_m: k === "GPS" ? pos["誤差_m"] : Number($("s-sure").value), ばらつき_m: k === "GPS" ? pos["ばらつき_m"] : null,
+      回数: k === "GPS" ? pos["回数"] : 0, 理由: k === "行けない" ? $("s-reason").value : "", 時刻: new Date().toISOString() };
+    store.set("pending", [...pending(), rec]);
+    store.set("seq", n);
+    closeSheet(); renderStakes(); updatePendingBadge();
+    $("status").innerHTML = `「${esc(rec["名前"])}」をスマホに保存しました<div class="sub">まだPCに送っていない杭：${pending().length} 本</div>`;
+  };
+};
+
+// ---------------- メニュー ----------------
+function lon2x(lon, z) { return Math.floor((lon + 180) / 360 * 2 ** z); }
+function lat2y(lat, z) { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z); }
+function tileList(bb, minz, maxz) {
+  const out = [];
+  for (let z = minz; z <= maxz; z++) {
+    const x0 = lon2x(bb[0], z), x1 = lon2x(bb[2], z), y0 = lat2y(bb[3], z), y1 = lat2y(bb[1], z);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push([z, x, y]);
+  }
+  return out;
+}
+const MAX_TILES = 8000;
+
+$("b-menu").onclick = async () => {
+  const n = pending().length, np = await photoCount();
+  const base = store.get("base", "photo");
+  openSheet(`<h2>メニュー<button class="x" aria-label="閉じる">×</button></h2>
+    <h3>PCに送る</h3>
+    <div class="msg">まだ送っていない杭：<b>${n}</b> 本・写真：<b>${np}</b> 枚</div>
+    <button class="act" id="m-send" ${n + np ? "" : "disabled"}>PCに送る</button><div class="msg" id="m-smsg"></div>
+    <h3>山に持っていく地図</h3>
+    <div class="msg">${area ? `保存した範囲：${esc(area.time)}（${area.tiles} 枚）` : "まだ保存していません"}</div>
+    <div class="note">家のWi-FiでPCにつないで、画面に山の範囲を出してから押してください。今の航空写真・淡色地図・昔の航空写真（1961〜69年、1974〜78年）を、細かいところまで保存します。</div>
+    <button class="act" id="m-save">この範囲を保存</button><div class="msg" id="m-msg"></div>
+    <h3>背景</h3>
+    <div class="row2">${BASES.slice(0, 2).map(([id, t]) => `<button class="act ${base === id ? "" : "sub"}" data-base="${id}">${t}</button>`).join("")}</div>
+    <div class="row2">${BASES.slice(2).map(([id, t]) => `<button class="act ${base === id ? "" : "sub"}" data-base="${id}">${t}</button>`).join("")}</div>
+    <h3>出すもの</h3>
+    ${[["bnd", "聞き取った境界（ピンク）"], ["stakes", "杭"], ["contours", "等高線"], ["kozu", "公図"]].map(([k, t]) =>
+      `<label class="chk"><input type="checkbox" data-show="${k}" ${show[k] === false ? "" : "checked"}> ${t}</label>`).join("")}
+    <h3>このアプリについて</h3>
+    <div class="note">ヤマシッペ 試作版。地図：国土地理院。記録はこのスマホとPCの中だけに保存し、ほかには送りません。</div>`);
+  document.querySelectorAll("[data-base]").forEach(b => b.onclick = () => { setBase(b.dataset.base); $("b-menu").onclick(); });
+  document.querySelectorAll("[data-show]").forEach(c => c.onchange = () => { show[c.dataset.show] = c.checked; store.set("show", show); applyShow(); });
+  $("m-send").onclick = sendPending;
+  $("m-save").onclick = saveArea;
+};
+function setBase(b) {
+  store.set("base", b);
+  BASES.forEach(([l]) => map.setLayoutProperty(l, "visibility", l === b ? "visible" : "none"));
+}
+function applyShow() {
+  const ids = { bnd: ["bnd-fill", "bnd-line"], contours: ["contours"], kozu: ["kozu", "kozu-fill"] };
+  for (const [k, ls] of Object.entries(ids)) ls.forEach(l => map.getLayer(l) && map.setLayoutProperty(l, "visibility", show[k] === false ? "none" : "visible"));
+  renderStakes();
+}
+
+async function sendPending() {
+  const list = pending(), msg = $("m-smsg");
+  let sent = 0;
+  const left = [];
+  msg.textContent = "送っています…";
+  for (const rec of list) {
+    try {
+      const { 時刻, ...body } = rec;
+      body["メモ"] = [body["メモ"], `スマホで記録 ${new Date(時刻).toLocaleString("ja-JP", { dateStyle: "short", timeStyle: "short" })}`].filter(Boolean).join("・");
+      const r = await fetch("/api/stakes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+      if (!r.ok) throw new Error((await r.json()).detail);
+      sent++;
+    } catch (err) { left.push(rec); msg.dataset.err = err.message; }
+  }
+  store.set("pending", left);
+  const ph = await sendPhotos(msg);
+  const bad = left.length + ph.left;
+  msg.innerHTML = `杭 ${sent} 本・写真 ${ph.sent} 枚をPCに送りました。` + (bad ? `<br><span class="warn">杭 ${left.length} 本・写真 ${ph.left} 枚は送れませんでした（PCのヤマシッペが動いているか、同じWi-Fiか確かめてください）</span>` : "");
+  updatePendingBadge();
+  await loadData();
+}
+
+async function saveArea() {
+  const b = map.getBounds(), bb = [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()];
+  const minz = Math.max(10, Math.floor(map.getZoom()) - 3), maxz = 18;
+  const jobs = SAVE_LAYERS.flatMap(([l, zmax]) => tileList(bb, minz, Math.min(maxz, zmax)).map(([z, x, y]) => `/tiles/${l}/${z}/${x}/${y}`));
+  const total = jobs.length;
+  const msg = $("m-msg");
+  if (total > MAX_TILES) { msg.innerHTML = `<span class="warn">範囲が広すぎます（${total} 枚）。地図を拡大して、山のまわりだけにしてから押してください</span>`; return; }
+  if (!("caches" in window)) { msg.innerHTML = `<span class="warn">この開き方では地図を保存できません（Chrome の設定を確かめてください）</span>`; return; }
+  $("m-save").disabled = true;
+  let done = 0, fail = 0;
+  const worker = async () => {
+    while (jobs.length) {
+      const u = jobs.pop();
+      try { const r = await fetch(u); if (!r.ok && r.status !== 404) fail++; } catch (_) { fail++; }
+      done++;
+      if (done % 10 === 0) msg.textContent = `地図を保存しています… ${done} / ${total} 枚`;
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+  // 境界・杭・等高線・公図も、この範囲の分を保存する
+  const pad = 0.003;
+  const area2 = { bbox: [bb[0] - pad, bb[1] - pad, bb[2] + pad, bb[3] + pad], minz, maxz, tiles: total, time: new Date().toLocaleString("ja-JP") };
+  let dataOK = true;
+  try { const r = await fetch(`/api/mobile/data?bbox=${area2.bbox.join(",")}`); dataOK = r.ok; } catch (_) { dataOK = false; }
+  store.set("area", area2);
+  $("m-save").disabled = false;
+  msg.innerHTML = fail || !dataOK
+    ? `<span class="warn">保存できなかったものがあります（地図 ${fail} 枚${dataOK ? "" : "、境界などのデータ"}）。PCにつないだまま、もう一度押してください</span>`
+    : `<span class="ok">保存しました</span>（地図 ${total} 枚、境界・杭・等高線・公図）。<br>機内モードにして開き直すと、圏外でも見られるか確かめられます。`;
+  setTimeout(() => location.reload(), fail || !dataOK ? 60000 : 2500);
+}
+
+// ---------------- 写真（① 航空写真に描く ② 山の景色を撮る） ----------------
+// 写真は大きいので、スマホの中の別の保存場所（IndexedDB）に入れ、PCに送ったら消す
+const idb = {
+  db: null,
+  async open() {
+    if (this.db) return this.db;
+    this.db = await new Promise((ok, ng) => {
+      const r = indexedDB.open("yamashippe", 1);
+      r.onupgradeneeded = () => r.result.createObjectStore("photos", { keyPath: "id" });
+      r.onsuccess = () => ok(r.result); r.onerror = () => ng(r.error);
+    });
+    return this.db;
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((ok, ng) => { const t = db.transaction("photos", mode); const r = fn(t.objectStore("photos")); t.oncomplete = () => ok(r && r.result); t.onerror = () => ng(t.error); });
+  },
+  put(rec) { return this.tx("readwrite", s => s.put(rec)); },
+  all() { return this.tx("readonly", s => s.getAll()); },
+  del(id) { return this.tx("readwrite", s => s.delete(id)); },
+};
+async function photoCount() { try { return (await idb.all()).length; } catch (_) { return 0; } }
+
+const MAX_SIDE = 3000;  // スマホの写真は大きすぎるので、長い辺を 3000 ピクセルまでにする
+const PHOTO_TYPE = { aerial: "航空写真に描いたもの（位置合わせ用）", scene: "山の景色（記録）" };
+let ed = null;          // 描いている写真 {type, base, w, h, strokes, points, history, view, mode, camera}
+const edcv = $("ed-cv"), edx = edcv.getContext("2d");
+
+$("b-photo").onclick = () => {
+  openSheet(`<h2>写真<button class="x" aria-label="閉じる">×</button></h2>
+    <button class="act" id="p-aerial">① 航空写真に描く（位置合わせ用）</button>
+    <div class="note">お父さんが描いた航空写真を撮るか、スマホの中から選びます。目印の●を置いて、その場所の緯度・経度を入れると、PCで地図に重ねられます。</div>
+    <button class="act" id="p-scene">② 山の景色を撮る（記録）</button>
+    <div class="note">見えている景色を撮って、境の場所を指で描きます。撮った場所はGPSで記録します。地図には重ねず、記録として残します。</div>`);
+  const pick = (type, capture) => {
+    const inp = document.createElement("input");
+    inp.type = "file"; inp.accept = "image/*";
+    if (capture) inp.capture = "environment";
+    inp.onchange = () => inp.files[0] && startEditor(type, inp.files[0]);
+    inp.click();
+  };
+  $("p-aerial").onclick = () => pick("aerial", false);
+  $("p-scene").onclick = () => pick("scene", true);
+};
+
+async function startEditor(type, file) {
+  closeSheet();
+  const url = URL.createObjectURL(file);
+  const img = new Image();
+  try { await new Promise((ok, ng) => { img.onload = ok; img.onerror = ng; img.src = url; }); }
+  catch (_) { alert("写真を開けませんでした"); return; }
+  const f = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+  const base = document.createElement("canvas");
+  base.width = Math.round(img.naturalWidth * f); base.height = Math.round(img.naturalHeight * f);
+  base.getContext("2d").drawImage(img, 0, 0, base.width, base.height);
+  URL.revokeObjectURL(url);
+  ed = { type, base, w: base.width, h: base.height, strokes: [], points: [], history: [], view: null, mode: type === "aerial" ? "point" : "pen", camera: null, name: file.name };
+  $("editor").classList.add("open");
+  edResize(); edFit(); edMode(ed.mode);
+  if (type === "scene" && navigator.geolocation && window.isSecureContext) {
+    edInfo();
+    navigator.geolocation.getCurrentPosition(p => { if (ed) { ed.camera = { lon: p.coords.longitude, lat: p.coords.latitude, acc: p.coords.accuracy }; edInfo(); } },
+      () => { if (ed) { ed.camera = { error: true }; edInfo(); } }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 5000 });
+  }
+}
+function edInfo() {
+  if (!ed) return;
+  const n = ed.points.length, got = ed.points.filter(p => p.lat && p.lon).length;
+  const how = { pen: "指でなぞると赤い線が描けます", point: "写真を押すと目印の●を置きます（置いた●を押すと直せます）", move: "指で写真を動かします（2本指で拡大・縮小）" }[ed.mode];
+  let t = `${how}<br>目印 ${n} 個（緯度・経度あり ${got} 個）`;
+  if (ed.type === "aerial") t += got < 3 ? `・地図に重ねるには、あと ${3 - got} 個` : "・地図に重ねられます";
+  else t += ed.camera ? (ed.camera.error ? "・撮った場所：GPSが取れませんでした" : `・撮った場所：GPSで記録（±${Math.round(ed.camera.acc)} m）`) : "・撮った場所をGPSで測っています…";
+  $("ed-info").innerHTML = t;
+}
+function edMode(m) {
+  ed.mode = m;
+  document.querySelectorAll(".tool[data-mode]").forEach(b => b.classList.toggle("on", b.dataset.mode === m));
+  edInfo();
+}
+document.querySelectorAll(".tool[data-mode]").forEach(b => b.onclick = () => edMode(b.dataset.mode));
+$("ed-undo").onclick = () => {
+  const last = ed && ed.history.pop();
+  if (!last) return;
+  if (last === "stroke") ed.strokes.pop(); else ed.points.pop();
+  edDraw(); edInfo();
+};
+function edResize() {
+  const r = edcv.getBoundingClientRect();
+  edcv.width = r.width * devicePixelRatio; edcv.height = r.height * devicePixelRatio;
+}
+function edFit() {
+  const s = Math.min(edcv.width / ed.w, edcv.height / ed.h) * 0.92;
+  ed.view = { s, x: (edcv.width - ed.w * s) / 2, y: (edcv.height - ed.h * s) / 2 };
+  edDraw();
+}
+window.addEventListener("resize", () => { if (ed) { edResize(); edDraw(); } });
+const penWidth = () => Math.max(4, Math.round(0.004 * Math.max(ed.w, ed.h)));
+function paint(ctx, scale, withNumbers) {
+  ctx.drawImage(ed.base, 0, 0);
+  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#FF0000"; ctx.lineWidth = penWidth();
+  ed.strokes.forEach(st => { ctx.beginPath(); st.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); if (st.length === 1) ctx.lineTo(st[0][0] + 0.1, st[0][1]); ctx.stroke(); });
+  if (!withNumbers) return;
+  ed.points.forEach(p => {
+    const r = 14 * scale;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fillStyle = p.lat && p.lon ? "rgba(30,95,209,.95)" : "rgba(120,120,120,.95)"; ctx.fill();
+    ctx.lineWidth = 3 * scale; ctx.strokeStyle = "#fff"; ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.font = `bold ${15 * scale}px sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(String(p.n), p.x, p.y + scale);
+  });
+}
+function edDraw() {
+  edx.setTransform(1, 0, 0, 1, 0, 0);
+  edx.fillStyle = "#1b1b1b"; edx.fillRect(0, 0, edcv.width, edcv.height);
+  const v = ed.view;
+  edx.setTransform(v.s, 0, 0, v.s, v.x, v.y);
+  paint(edx, devicePixelRatio / v.s, true);
+}
+const toImgPt = (cx, cy) => { const r = edcv.getBoundingClientRect(), v = ed.view; return [((cx - r.left) * devicePixelRatio - v.x) / v.s, ((cy - r.top) * devicePixelRatio - v.y) / v.s]; };
+
+// 指の動き：1本指＝いまの道具、2本指＝拡大・縮小と移動
+const touches = new Map();
+let gesture = null;
+edcv.addEventListener("pointerdown", e => {
+  if (!ed) return;
+  edcv.setPointerCapture(e.pointerId);
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size === 2) {
+    if (gesture && gesture.kind === "pen" && gesture.stroke) { ed.strokes.pop(); ed.history.pop(); }
+    const [a, b] = [...touches.values()];
+    gesture = { kind: "pinch", d0: Math.hypot(a.x - b.x, a.y - b.y), m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, v0: { ...ed.view } };
+    edDraw(); return;
+  }
+  if (touches.size > 2) return;
+  if (ed.mode === "pen") {
+    const st = [toImgPt(e.clientX, e.clientY)];
+    ed.strokes.push(st); ed.history.push("stroke");
+    gesture = { kind: "pen", stroke: st };
+  } else gesture = { kind: ed.mode, sx: e.clientX, sy: e.clientY, v0: { ...ed.view }, moved: false };
+  edDraw();
+});
+edcv.addEventListener("pointermove", e => {
+  if (!ed || !touches.has(e.pointerId)) return;
+  touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (!gesture) return;
+  if (gesture.kind === "pinch" && touches.size >= 2) {
+    const [a, b] = [...touches.values()], r = edcv.getBoundingClientRect(), dpr = devicePixelRatio;
+    const k = Math.hypot(a.x - b.x, a.y - b.y) / Math.max(gesture.d0, 1);
+    const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, v0 = gesture.v0;
+    const s = Math.min(Math.max(v0.s * k, 0.05), 8);
+    const mx0 = (gesture.m0.x - r.left) * dpr, my0 = (gesture.m0.y - r.top) * dpr;
+    ed.view = { s, x: (m.x - r.left) * dpr - (mx0 - v0.x) * s / v0.s, y: (m.y - r.top) * dpr - (my0 - v0.y) * s / v0.s };
+  } else if (gesture.kind === "pen") {
+    gesture.stroke.push(toImgPt(e.clientX, e.clientY));
+  } else {
+    const dx = e.clientX - gesture.sx, dy = e.clientY - gesture.sy;
+    if (Math.hypot(dx, dy) > 8) gesture.moved = true;
+    if (gesture.kind === "move" && gesture.moved) ed.view = { ...gesture.v0, x: gesture.v0.x + dx * devicePixelRatio, y: gesture.v0.y + dy * devicePixelRatio };
+  }
+  edDraw();
+});
+const endTouch = e => {
+  if (!ed) return;
+  touches.delete(e.pointerId);
+  const g = gesture;
+  if (touches.size === 0) gesture = null;
+  if (g && g.kind === "point" && !g.moved && e.type === "pointerup") {
+    const [x, y] = toImgPt(e.clientX, e.clientY);
+    if (x < 0 || y < 0 || x > ed.w || y > ed.h) return;
+    const near = ed.points.find(p => Math.hypot(p.x - x, p.y - y) * ed.view.s / devicePixelRatio < 28);
+    if (near) { openPointSheet(near); return; }
+    const p = { n: Math.max(0, ...ed.points.map(p => p.n)) + 1, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, lat: "", lon: "", how: "", 誤差_m: null };
+    ed.points.push(p); ed.history.push("point");
+    edDraw(); edInfo(); openPointSheet(p);
+  }
+};
+edcv.addEventListener("pointerup", endTouch);
+edcv.addEventListener("pointercancel", endTouch);
+
+function openPointSheet(p) {
+  openSheet(`<h2>目印 ${p.n}<button class="x" aria-label="閉じる">×</button></h2>
+    <div class="note">${ed.type === "aerial" ? "今の地図でも写真でも分かる場所（道の角、橋、杭など）に置きます。" : "境の目印（杭、木、岩など）に置きます。"}その場所に立てるなら「GPSで測る」、行けないなら数字を打ちます。</div>
+    <button class="act" id="pt-gps">ここでGPSで測る（その場所に立って）</button><div class="msg" id="pt-msg">${p.how === "GPS" ? `GPSで測った値です（誤差 ±${fmtM(p["誤差_m"])} m）` : ""}</div>
+    <label class="f">緯度（例 36.612345）<input type="text" id="pt-lat" inputmode="decimal" value="${esc(p.lat)}" autocomplete="off"></label>
+    <label class="f">経度（例 140.612345）<input type="text" id="pt-lon" inputmode="decimal" value="${esc(p.lon)}" autocomplete="off"></label>
+    <div class="row2"><button class="act sub" id="pt-del">この目印を消す</button><button class="act pink" id="pt-ok">決める</button></div>
+    <div class="msg" id="pt-err"></div>`);
+  let got = null;
+  $("pt-gps").onclick = () => {
+    if (!navigator.geolocation || !window.isSecureContext) { $("pt-msg").innerHTML = `<span class="warn">この開き方ではGPSが使えません</span>`; return; }
+    if (stopMeasure) stopMeasure();
+    $("pt-gps").textContent = "測り直す";
+    stopMeasure = measure($("pt-msg"), r => { got = r; $("pt-lat").value = r.lat.toFixed(7); $("pt-lon").value = r.lon.toFixed(7); });
+  };
+  ["pt-lat", "pt-lon"].forEach(id => $(id).addEventListener("input", () => (got = null)));
+  $("pt-del").onclick = () => {
+    ed.points = ed.points.filter(x => x !== p);
+    const i = ed.history.lastIndexOf("point"); if (i >= 0) ed.history.splice(i, 1);
+    closeSheet(); edDraw(); edInfo();
+  };
+  $("pt-ok").onclick = () => {
+    const la = $("pt-lat").value.normalize("NFKC").trim(), lo = $("pt-lon").value.normalize("NFKC").trim();
+    if ((la || lo) && !(Number(la) > 20 && Number(la) < 46 && Number(lo) > 122 && Number(lo) < 154)) { $("pt-err").innerHTML = `<span class="warn">緯度・経度を数字で入れてください（例 36.612345、140.612345）</span>`; return; }
+    const sameAsGps = got && la === got.lat.toFixed(7) && lo === got.lon.toFixed(7);
+    Object.assign(p, { lat: la, lon: lo, how: !la ? "" : sameAsGps ? "GPS" : (p.how === "GPS" && la === p.lat && lo === p.lon ? "GPS" : "手入力"),
+      誤差_m: sameAsGps ? Math.max(got["誤差_m"] || 0, got["ばらつき_m"] || 0) : (p.how === "GPS" && la === p.lat ? p["誤差_m"] : null) });
+    closeSheet(); edDraw(); edInfo();
+  };
+}
+
+$("ed-cancel").onclick = () => {
+  if ((ed.strokes.length || ed.points.length) && !confirm("描いたものを捨てて、やめますか？")) return;
+  ed = null; $("editor").classList.remove("open");
+};
+$("ed-save").onclick = () => {
+  const got = ed.points.filter(p => p.lat && p.lon).length;
+  const now = new Date();
+  const stamp = `${now.getMonth() + 1}/${now.getDate()} ${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+  openSheet(`<h2>保存<button class="x" aria-label="閉じる">×</button></h2>
+    <div class="msg">${PHOTO_TYPE[ed.type]}</div>
+    ${ed.type === "aerial" && got < 3 ? `<div class="msg warn">緯度・経度の入った目印が ${got} 個です。地図に重ねるには3個以上いります（PCで足すこともできます）。</div>` : ""}
+    <label class="f">名前<input type="text" id="sv-name" value="${ed.type === "aerial" ? "航空写真" : "山の景色"} ${stamp}" autocomplete="off"></label>
+    <label class="f">メモ（何を描いたか、だれに聞いたかなど）<input type="text" id="sv-memo" autocomplete="off"></label>
+    <button class="act pink" id="sv-ok">スマホに保存</button><div class="msg" id="sv-msg"></div>
+    <div class="note">家でPCにつないでから「メニュー → PCに送る」で送ります。</div>`);
+  $("sv-ok").onclick = async () => {
+    $("sv-ok").disabled = true; $("sv-msg").textContent = "保存しています…";
+    const out = document.createElement("canvas");
+    out.width = ed.w; out.height = ed.h;
+    // 航空写真は、目印をPCで●として使うので写真には焼き込まない（赤い線だけ焼き込む）
+    paint(out.getContext("2d"), Math.max(ed.w, ed.h) / 1500, ed.type === "scene");
+    const blob = await new Promise(ok => out.toBlob(ok, "image/jpeg", 0.9));
+    const rec = { id: `${Date.now()}-${Math.random().toString(16).slice(2, 8)}`, type: ed.type, 名前: $("sv-name").value.trim(), メモ: $("sv-memo").value.trim(),
+      時刻: now.toISOString(), w: ed.w, h: ed.h, blob, camera: ed.camera && !ed.camera.error ? ed.camera : null,
+      points: ed.points.map(({ n, x, y, lat, lon, how, 誤差_m }) => ({ n, x, y, lat, lon, how, 誤差_m })) };
+    try { await idb.put(rec); }
+    catch (err) { $("sv-msg").innerHTML = `<span class="warn">保存できませんでした：${esc(err.message)}</span>`; $("sv-ok").disabled = false; return; }
+    closeSheet(); ed = null; $("editor").classList.remove("open");
+    $("status").innerHTML = `「${esc(rec["名前"])}」をスマホに保存しました<div class="sub">家でPCにつないで「メニュー → PCに送る」</div>`;
+    updatePendingBadge();
+  };
+};
+
+async function sendPhotos(msg) {
+  let sent = 0, left = 0;
+  for (const rec of await idb.all()) {
+    try {
+      msg.textContent = `写真を送っています…（${rec["名前"]}）`;
+      if (rec.type === "aerial") {
+        const r = await fetch(`/api/oldphotos?filename=${encodeURIComponent(rec["名前"].replace(/[\\/:*?"<>|]/g, "-") + ".jpg")}`, { method: "POST", body: rec.blob });
+        const meta = await r.json();
+        if (!r.ok) throw new Error(meta.detail);
+        const r2 = await fetch(`/api/oldphotos/${meta.id}/refs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ refs: rec.points }) });
+        if (!r2.ok) throw new Error((await r2.json()).detail);
+      } else {
+        const image = await new Promise((ok, ng) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ng; fr.readAsDataURL(rec.blob); });
+        const c = rec.camera || {};
+        const r = await fetch("/api/fieldphotos", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ image, 名前: rec["名前"], メモ: rec["メモ"], 撮った時刻: rec["時刻"], lon: c.lon ?? null, lat: c.lat ?? null, 誤差_m: c.acc ?? null, points: rec.points }) });
+        if (!r.ok) throw new Error((await r.json()).detail);
+      }
+      await idb.del(rec.id); sent++;
+    } catch (_) { left++; }
+  }
+  return { sent, left };
+}
+
+// ---------------- はじめ ----------------
+map.once("style.load", async () => {
+  setBase(store.get("base", "photo"));
+  await loadData();
+  applyShow();
+  drawMe();
+  checkPC();
+});
+showNet(); updatePendingBadge();
+</script>
+</body>
+</html>

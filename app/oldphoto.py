@@ -135,6 +135,27 @@ def archive_stem(stem: str) -> list[str]:
     return moved
 
 
+def archive_photo(pid: str) -> list[str]:
+    """取り込んだ写真と、その写真から作ったもの（境界・等高線・公図の切り出し・境界の候補）を
+    data/_片付けた写真/<日時>_<写真ID>/ に移す。消さないので、フォルダーを元の場所に戻せば元どおり。"""
+    src = photo_dir(pid)
+    data = PHOTOS.parent
+    dest = data / "_片付けた写真" / f"{datetime.now():%Y%m%d-%H%M%S}_{pid}"
+    dest.mkdir(parents=True, exist_ok=True)
+    moved = []
+    targets = [(src, "oldphotos")]
+    for sub, pattern in [("boundaries", f"photo-{pid}_*"), ("contours", f"photo-{pid}.geojson"),
+                         ("kozu", f"photo-{pid}*.geojson"), ("candidates", f"photo-{pid}*.geojson")]:
+        if (data / sub).exists():
+            targets += [(p, sub) for p in (data / sub).glob(pattern)]
+    for p, sub in targets:
+        if p.exists():
+            (dest / sub).mkdir(exist_ok=True)
+            shutil.move(str(p), str(dest / sub / p.name))
+            moved.append(f"{sub}/{p.name}")
+    return moved
+
+
 def list_photos() -> list[dict]:
     if not PHOTOS.exists():
         return []
@@ -178,6 +199,36 @@ def pen_mask(bgr: np.ndarray, pen_rgb: list[int] | None) -> np.ndarray:
     return cv2.morphologyEx(m, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
 
 
+def _is_triangle(c: np.ndarray) -> bool:
+    """杭の印（塗りつぶした▲）か。角が3つに見えるものを三角とみなす。"""
+    per = cv2.arcLength(c, True) or 1
+    circ = 4 * math.pi * cv2.contourArea(c) / per**2  # 円は 0.85 くらい、三角は 0.6 くらい
+    return circ < 0.75 and len(cv2.approxPolyDP(c, 0.05 * per, True)) == 3
+
+
+def _text_boxes(others: np.ndarray, side: int) -> tuple[list[tuple[int, int, int, int]], int]:
+    """書き込み（数字）は、近い青い線をまとめて1つのかたまりにする。"""
+    k = max(3, int(0.012 * side))
+    groups = cv2.dilate(others, cv2.getStructuringElement(cv2.MORPH_RECT, (k * 2, k)))
+    gcs, _ = cv2.findContours(groups, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    return [cv2.boundingRect(c) for c in gcs if cv2.contourArea(c) > (0.01 * side) ** 2], k
+
+
+def _crop_near(img: np.ndarray, boxes: list, cx: float, cy: float, side: int, k: int, path: Path) -> bool:
+    """印のいちばん近くの書き込みを切り出して保存する。近くに無ければ False。"""
+    if not boxes:
+        return False
+    def dist(b):
+        bx, by, bw, bh = b
+        return math.hypot(max(bx - cx, 0, cx - (bx + bw)), max(by - cy, 0, cy - (by + bh)))
+    bx, by, bw, bh = min(boxes, key=dist)
+    if dist((bx, by, bw, bh)) >= 0.12 * side:
+        return False
+    x0, y0 = max(0, bx - k), max(0, by - k)
+    cv2.imencode(".png", img[y0:by + bh + k, x0:bx + bw + k])[1].tofile(str(path))
+    return True
+
+
 # ---------- 2. 基準点を探す ----------
 def detect_refs(pid: str) -> list[dict]:
     img = load_original(pid)
@@ -195,6 +246,8 @@ def detect_refs(pid: str) -> list[dict]:
         hull = cv2.contourArea(cv2.convexHull(c)) or 1
         inside = cv2.drawContours(np.zeros_like(mask), [c], -1, 255, -1)
         fill = cv2.countNonZero(mask & inside) / max(1.0, cv2.countNonZero(inside))  # 「0」「6」のような穴のある字は除く
+        if 0.006 * side <= d <= 0.05 * side and fill > 0.9 and _is_triangle(c):
+            continue  # 杭の▲（7 で使う）。基準点にも書き込みにも入れない
         if (0.006 * side <= d <= 0.04 * side and circ > 0.6 and a / hull > 0.88
                 and 0.6 < bw / max(bh, 1) < 1.6 and fill > 0.93):
             mm = cv2.moments(c)
@@ -221,36 +274,66 @@ def detect_refs(pid: str) -> list[dict]:
                 keep.append((cx, cy, dd))
         dots = keep
 
-    # 書き込み（数字）は、近い青い線をまとめて1つのかたまりにする
-    k = max(3, int(0.012 * side))
-    groups = cv2.dilate(others, cv2.getStructuringElement(cv2.MORPH_RECT, (k * 2, k)))
-    gcs, _ = cv2.findContours(groups, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    boxes = [cv2.boundingRect(c) for c in gcs if cv2.contourArea(c) > (0.01 * side) ** 2]
+    boxes, k = _text_boxes(others, side)
 
     d = photo_dir(pid)
     for old in d.glob("ref_*.png"):
         old.unlink()
     refs = []
     for n, (cx, cy, dd) in enumerate(sorted(dots, key=lambda t: (t[1], t[0])), 1):
-        crop_name = None
-        if boxes:
-            def dist(b):
-                bx, by, bw, bh = b
-                return math.hypot(max(bx - cx, 0, cx - (bx + bw)), max(by - cy, 0, cy - (by + bh)))
-            b = min(boxes, key=dist)
-            if dist(b) < 0.12 * side:
-                bx, by, bw, bh = b
-                pad = k
-                x0, y0 = max(0, bx - pad), max(0, by - pad)
-                crop = img[y0:by + bh + pad, x0:bx + bw + pad]
-                crop_name = f"ref_{n}.png"
-                cv2.imencode(".png", crop)[1].tofile(str(d / crop_name))
+        crop_name = f"ref_{n}.png" if _crop_near(img, boxes, cx, cy, side, k, d / f"ref_{n}.png") else None
         refs.append({"n": n, "x": round(cx, 1), "y": round(cy, 1), "lat": "", "lon": "",
                      "crop": f"/data/oldphotos/{pid}/{crop_name}" if crop_name else None, "auto": True})
     meta = load_meta(pid)
     meta["refs"] = refs
     save_meta(pid, meta)
     return refs
+
+
+# ---------- 7. 境界の杭（青い▲）を探す ----------
+def detect_stakes(pid: str) -> list[dict]:
+    """杭の場所に描いた、塗りつぶした青い▲と、その横の緯度・経度の書き込みを探す。"""
+    img = load_original(pid)
+    h, w = img.shape[:2]
+    side = max(h, w)
+    mask = blue_mask(img)
+    cs, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    tris, others = [], np.zeros_like(mask)
+    for c in cs:
+        x, y, bw, bh = cv2.boundingRect(c)
+        d = max(bw, bh)
+        inside = cv2.drawContours(np.zeros_like(mask), [c], -1, 255, -1)
+        fill = cv2.countNonZero(mask & inside) / max(1.0, cv2.countNonZero(inside))
+        a = cv2.contourArea(c)
+        hull = cv2.contourArea(cv2.convexHull(c)) or 1
+        if 0.006 * side <= d <= 0.05 * side and fill > 0.9 and a / hull > 0.85 and _is_triangle(c):
+            mm = cv2.moments(c)
+            tris.append((mm["m10"] / mm["m00"], mm["m01"] / mm["m00"]))
+        else:
+            cv2.drawContours(others, [c], -1, 255, -1)
+    boxes, k = _text_boxes(others, side)
+
+    d = photo_dir(pid)
+    for old in d.glob("stake_*.png"):
+        old.unlink()
+    stakes = []
+    for n, (cx, cy) in enumerate(sorted(tris, key=lambda t: (t[1], t[0])), 1):
+        crop_name = f"stake_{n}.png" if _crop_near(img, boxes, cx, cy, side, k, d / f"stake_{n}.png") else None
+        stakes.append({"n": n, "x": round(cx, 1), "y": round(cy, 1), "lat": "", "lon": "",
+                       "crop": f"/data/oldphotos/{pid}/{crop_name}" if crop_name else None, "auto": True})
+    meta = load_meta(pid)
+    meta["stakes"] = stakes
+    save_meta(pid, meta)
+    return stakes
+
+
+def photo_to_lonlat(meta: dict, x: float, y: float) -> tuple[float, float] | None:
+    """写真の上の場所を、位置合わせ（微調整も含む）で緯度・経度に直す。位置合わせ前なら None。"""
+    g = meta.get("georef")
+    if not g:
+        return None
+    mx, my = apply_h(effective_matrix(g), np.float64([[x, y]]))[0]
+    return merc_to_lonlat(mx, my)
 
 
 # ---------- 3. 位置合わせ ----------
@@ -514,3 +597,78 @@ def extract(pid: str, pen_rgb: list[int] | None = None) -> dict:
             "areas_m2": [f["properties"]["面積_m2"] for f in features],
             "check": f"/data/oldphotos/{pid}/check.png?v={stamp}",
             "polygons_px": [p.tolist() for p, _ in polys]}
+
+
+# ---------- 山の景色の写真（横から撮ったもの）に描いた赤い線から、地図の上の「あたり」を出す ----------
+SCENE_FOV_DEG = 66      # スマホのカメラの、長い辺の見える角度（だいたい）
+SCENE_EYE_M = 1.5       # カメラの高さ（地面は平らで、カメラは水平に構えたとみなす）
+SCENE_FAR_M = 40        # 地平線より上・遠すぎる所は、ここまでとする
+
+
+def guess_scene_outline(image_path: Path, meta: dict) -> dict:
+    """山の景色の写真の赤い線を、撮った場所・目印の緯度経度から、地図の上のだいたいの形にする。
+    方角は「撮った場所 → 緯度経度のある目印」から、遠さは写真の上下の位置から決める。
+    数十m ずれることがあるので、あとで人が点を動かして直す前提の「あたり」。"""
+    if meta.get("lat") is None or meta.get("lon") is None:
+        raise ValueError("撮った場所（GPS）が無いので、あたりを付けられません")
+    img = cv2.imdecode(np.fromfile(str(image_path), dtype=np.uint8), cv2.IMREAD_COLOR)
+    H, W = img.shape[:2]
+    lat0, lon0 = float(meta["lat"]), float(meta["lon"])
+    kx, ky = 111320 * math.cos(math.radians(lat0)), 110540
+    f = (max(W, H) / 2) / math.tan(math.radians(SCENE_FOV_DEG / 2))
+
+    # 方角：撮った場所からいちばん遠い（=方角の確かな）目印を使う
+    marks = []
+    for p in meta.get("points", []):
+        if p.get("lat") in (None, "") or p.get("lon") in (None, ""):
+            continue
+        dx, dy = (float(p["lon"]) - lon0) * kx, (float(p["lat"]) - lat0) * ky
+        marks.append((math.hypot(dx, dy), math.atan2(dx, dy), p))
+    if not marks:
+        raise ValueError("緯度・経度のある目印が無いので、どちらを向いて撮ったか分かりません")
+    dist, bearing, mark = max(marks, key=lambda m: m[0])
+    if dist < 5:
+        raise ValueError(f"目印が撮った場所から近すぎて（{dist:.0f} m）、方角が分かりません")
+    heading = bearing - math.atan((float(mark["x"]) - W / 2) / f)
+
+    # 遠さ：目印がその遠さになるように、カメラの高さを合わせる（合わせすぎないよう 1〜10m に収める）
+    eye = SCENE_EYE_M
+    if float(mark["y"]) > H / 2 + 20:
+        eye = min(10.0, max(1.0, dist * (float(mark["y"]) - H / 2) / f))
+    far = max(SCENE_FAR_M, dist * 1.5)
+
+    def ground(y: float) -> float:
+        return far if y <= H / 2 else min(far, eye * f / (y - H / 2))
+
+    # 赤い線（スマホのペンの色）だけを取り出す。手袋などの赤い「かたまり」は、線の太さで外す
+    hsv = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)
+    red = (((hsv[..., 0] < 6) | (hsv[..., 0] > 174)) & (hsv[..., 1] > 170) & (hsv[..., 2] > 150)).astype(np.uint8) * 255
+    red = cv2.morphologyEx(red, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+    n, lab, st, _ = cv2.connectedComponentsWithStats(red)
+    pts = []
+    for i in range(1, n):
+        if st[i][4] < 300:
+            continue
+        cs, _ = cv2.findContours((lab == i).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        c = max(cs, key=len)
+        if st[i][4] / (cv2.arcLength(c, True) / 2) > 25:   # 線にしては太すぎる
+            continue
+        pts += [tuple(q[0]) for q in c[::10]]
+    if len(pts) < 3:
+        raise ValueError("写真の中に赤い線が見つかりません")
+
+    xy = []
+    for x, y in pts:
+        d = ground(float(y))
+        a = heading + math.atan((x - W / 2) / f)
+        xy.append((d * math.sin(a), d * math.cos(a)))
+    hull = cv2.convexHull(np.array(xy, dtype=np.float32))
+    hull = cv2.approxPolyDP(hull, 1.5, True)[:, 0, :]
+    # 直すときにつかめるよう、長い辺には 8m ごとに点を足す
+    dense = []
+    for (x0, y0), (x1, y1) in zip(hull, np.roll(hull, -1, axis=0)):
+        k = max(1, int(math.hypot(x1 - x0, y1 - y0) // 8))
+        dense += [(x0 + (x1 - x0) * j / k, y0 + (y1 - y0) * j / k) for j in range(k)]
+    coords = [[round(lon0 + float(x) / kx, 7), round(lat0 + float(y) / ky, 7)] for x, y in dense]
+    return {"coordinates": coords, "目印": mark["n"], "目印までの距離_m": round(dist, 1),
+            "方角_度": round(math.degrees(heading) % 360), "カメラの高さ_m": round(eye, 1), "撮った場所の誤差_m": meta.get("誤差_m")}

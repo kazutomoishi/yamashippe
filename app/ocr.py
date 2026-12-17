@@ -127,12 +127,12 @@ def parse_latlon(lines: list[tuple[str, float]]) -> dict:
     return out
 
 
-def read_refs(pid: str) -> list[dict]:
-    """基準点の横の書き込みを読む。ほかの点から大きく離れた値は、読み違いとして外す。"""
+def read_refs(pid: str, key: str = "refs") -> list[dict]:
+    """基準点（key="stakes" なら杭の▲）の横の書き込みを読む。ほかの点から大きく離れた値は、読み違いとして外す。"""
     meta = oldphoto.load_meta(pid)
     d = oldphoto.photo_dir(pid)
     results = []
-    for r in meta.get("refs", []):
+    for r in meta.get(key, []):
         crop = r.get("crop")
         if not crop:
             results.append({"n": r["n"], "lat": None, "lon": None, "raw": "", "note": "書き込みが見つかりません"})

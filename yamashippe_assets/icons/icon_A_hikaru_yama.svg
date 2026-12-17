@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="ヤマシッペ アイコン案A 光る山">
+<rect x="32" y="32" width="448" height="448" rx="100" fill="#0A2116"/>
+<g transform="translate(32 32)">
+<defs>
+<filter id="ga" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<g fill="#0F3322" stroke="#3DFFA0" stroke-width="5">
+<ellipse cx="224" cy="330" rx="170" ry="58" stroke-opacity="0.55"/>
+<ellipse cx="228" cy="292" rx="132" ry="45" stroke-opacity="0.7"/>
+<ellipse cx="232" cy="254" rx="94" ry="32" stroke-opacity="0.85"/>
+<ellipse cx="235" cy="218" rx="56" ry="19"/>
+</g>
+<path d="M150 298 C 176 280, 236 282, 262 300 C 284 316, 276 340, 248 348 C 212 358, 168 352, 152 334 C 140 320, 138 306, 150 298 Z" fill="#FF4D94" fill-opacity="0.25" stroke="#FF4D94" stroke-width="7" stroke-linejoin="round" filter="url(#ga)"/>
+<g fill="#0A2116" stroke="#3DFFA0" stroke-width="6" stroke-linejoin="round" filter="url(#ga)">
+<path d="M196 214 L 236 104 L 276 214 Z"/>
+<path d="M208 170 L 236 84 L 264 170 Z"/>
+<path d="M300 262 L 326 192 L 352 262 Z"/>
+<path d="M308 232 L 326 178 L 344 232 Z"/>
+</g>
+<path d="M236 214 v 22 M326 262 v 16" stroke="#3DFFA0" stroke-width="6" stroke-linecap="round"/>
+<circle cx="150" cy="298" r="10" fill="#00E5FF" filter="url(#ga)"/>
+</g>
+</svg>
