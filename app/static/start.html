@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ヤマシッペ</title>
+<link rel="icon" href="/static/favicon.png">
+<style>
+  :root { --forest:#10261B; --deep:#0A1A12; --paper:#F3F0E6; --leaf:#9CC48A; --glow:#E9F5A8; --muted:#A9B8A6; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; font-family:"Hiragino Sans","Yu Gothic UI","Meiryo",sans-serif; color:var(--paper); background:var(--deep); }
+  body { display:flex; align-items:center; justify-content:center; overflow:hidden; }
+  /* 背景：等高線のような線と、山の端の光 */
+  .bg { position:fixed; inset:0; z-index:0;
+    background: radial-gradient(ellipse 70% 55% at 50% 108%, rgba(156,196,138,.28), transparent 70%),
+                linear-gradient(180deg, #0A1A12 0%, #10261B 60%, #163524 100%); }
+  .bg svg { position:absolute; inset:0; width:100%; height:100%; opacity:.16; }
+  main { position:relative; z-index:1; width:min(720px, 92vw); text-align:center; }
+  .logo { width:112px; height:112px; border-radius:26px; box-shadow:0 0 0 1px rgba(255,255,255,.08), 0 0 48px rgba(233,245,168,.25); }
+  h1 { font-size:46px; letter-spacing:.12em; margin:18px 0 4px; font-weight:800; }
+  .sub { color:var(--muted); margin:0 0 34px; font-size:15px; letter-spacing:.04em; }
+  .cards { display:grid; grid-template-columns:1fr 1fr; gap:16px; text-align:left; }
+  .card { display:flex; flex-direction:column; gap:6px; padding:18px 18px 16px; border-radius:14px; text-decoration:none; color:var(--paper);
+    background:rgba(243,240,230,.06); border:1px solid rgba(243,240,230,.14); transition:background .15s, border-color .15s, transform .15s; min-height:150px; }
+  .card:hover { background:rgba(243,240,230,.11); border-color:rgba(233,245,168,.5); transform:translateY(-2px); }
+  .card .t { font-size:20px; font-weight:800; display:flex; align-items:center; gap:8px; }
+  .card .t i { font-style:normal; display:inline-flex; width:30px; height:30px; border-radius:50%; align-items:center; justify-content:center; background:var(--leaf); color:var(--forest); font-size:15px; }
+  .card .d { color:var(--muted); font-size:13px; line-height:1.6; }
+  .card.main { background:linear-gradient(160deg, rgba(156,196,138,.30), rgba(156,196,138,.10)); border-color:rgba(156,196,138,.55); }
+  .card.off { opacity:.45; pointer-events:none; }
+  .resume { display:flex; gap:12px; align-items:center; margin-top:4px; }
+  .resume img { width:84px; height:60px; object-fit:cover; border-radius:6px; border:1px solid rgba(255,255,255,.2); flex:none; }
+  .resume b { display:block; font-size:14px; word-break:break-all; }
+  .links { display:flex; gap:12px; justify-content:center; margin-top:22px; flex-wrap:wrap; }
+  .links a { color:var(--paper); text-decoration:none; padding:9px 16px; border-radius:999px; border:1px solid rgba(243,240,230,.22); font-size:14px; }
+  .links a:hover { border-color:var(--leaf); color:var(--glow); }
+  footer { margin-top:30px; color:rgba(169,184,166,.6); font-size:11px; }
+  @media (max-width:640px) { .cards { grid-template-columns:1fr; } h1 { font-size:36px; } }
+</style>
+</head>
+<body>
+<div class="bg">
+  <svg viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <g fill="none" stroke="#9CC48A" stroke-width="1.2">
+      <path d="M-50 640 C 200 560, 380 600, 560 520 S 900 430, 1250 500"/>
+      <path d="M-50 600 C 210 520, 390 560, 570 470 S 910 380, 1250 450"/>
+      <path d="M-50 560 C 220 480, 400 515, 590 420 S 920 330, 1250 400"/>
+      <path d="M-50 520 C 230 440, 420 470, 610 370 S 930 285, 1250 350"/>
+      <path d="M-50 480 C 240 400, 440 420, 630 320 S 940 240, 1250 300"/>
+      <path d="M-50 440 C 250 360, 460 370, 650 270 S 950 200, 1250 250"/>
+      <path d="M180 760 C 320 700, 470 720, 640 660 S 980 600, 1250 640"/>
+      <path d="M120 800 C 300 740, 480 770, 660 710 S 1000 650, 1250 690"/>
+      <path d="M-50 400 C 260 320, 480 320, 670 220 S 960 160, 1250 200"/>
+    </g>
+  </svg>
+</div>
+<main>
+  <img class="logo" src="/static/icon-512.png" alt="">
+  <h1>ヤマシッペ</h1>
+  <p class="sub">山の境界を、昔の写真と今の地図で確かめる</p>
+
+  <div class="cards">
+    <a class="card main off" id="resume" href="/georef">
+      <span class="t"><i>▶</i>続きから</span>
+      <span class="d" id="resume-d">前の作業を探しています…</span>
+    </a>
+    <a class="card" href="/georef?new=1">
+      <span class="t"><i>＋</i>新しく始める</span>
+      <span class="d">古い航空写真や、境界を描いた紙の写真を取り込みます。目印を今の地図に合わせて、境界を地図にのせます。</span>
+    </a>
+  </div>
+
+  <div class="links">
+    <a href="/?t=0">🗺 地図を見る</a>
+    <a href="/?t=0#phone">📱 スマホで使う</a>
+  </div>
+  <footer>データ：国土地理院（地理院タイル）・法務省 登記所備付地図データ　｜　試作版</footer>
+</main>
+<script>
+const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+document.querySelector('.links a[href="/?t=0"]').href = `/?t=${Date.now()}`;
+fetch("/api/last_work").then(r => r.json()).then(w => {
+  const card = document.getElementById("resume"), d = document.getElementById("resume-d");
+  if (!w.photo_id) { d.textContent = "まだ作業がありません。「新しく始める」から写真を取り込みます。"; return; }
+  const at = (w.at || "").replace(/^\d{4}-(\d{2})-(\d{2})T(\d{2}:\d{2}).*/, (_, m, dd, hm) => `${Number(m)}/${Number(dd)} ${hm}`);
+  card.href = `/georef?photo=${encodeURIComponent(w.photo_id)}`;
+  card.classList.remove("off");
+  d.innerHTML = `<span class="resume">${w.image ? `<img src="${esc(w.image)}" alt="">` : ""}<span><b>${esc(w.name)}</b>${esc(at)}　${esc(w.step)}</span></span>`;
+}).catch(() => { document.getElementById("resume-d").textContent = "前の作業を読めませんでした。"; });
+</script>
+</body>
+</html>

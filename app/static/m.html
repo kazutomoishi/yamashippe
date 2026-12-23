@@ -146,6 +146,7 @@ async function checkPC() {
 // ---------------- データ（境界・杭・等高線・公図） ----------------
 let data = null;
 let bndFeatures = [];
+let fittedOnce = false;
 const stakeMarkers = [];
 async function loadData() {
   const q = area ? `?bbox=${area.bbox.join(",")}` : "";
@@ -163,12 +164,32 @@ async function loadData() {
     map.addSource(id, { type: "geojson", data: gj });
     layers.forEach(l => map.addLayer({ ...l, source: id, layout: { ...(l.layout || {}), visibility: show[id] === false ? "none" : "visible" } }));
   };
+  // 重ねた紙の写真（いちばん下、背景のすぐ上）
+  (data.overlays || []).forEach((o, i) => {
+    const id = `ov-${o.id}`;
+    if (map.getSource(id)) { map.getSource(id).setCoordinates(o.coordinates); return; }
+    map.addSource(id, { type: "image", url: o.url, coordinates: o.coordinates });
+    map.addLayer({ id, type: "raster", source: id, paint: { "raster-opacity": 0.75 },
+                   layout: { visibility: show.overlay === false ? "none" : "visible" } });
+  });
   add("contours", data.contours, [{ id: "contours", type: "line", paint: { "line-color": "#F2C48D", "line-opacity": 0.85, "line-width": ["match", ["get", "種類"], "計曲線", 1.6, 0.7] } }]);
   add("kozu", data.kozu, [{ id: "kozu", type: "line", paint: { "line-color": "#FFFFFF", "line-width": 1, "line-opacity": 0.8 } },
                           { id: "kozu-fill", type: "fill", paint: { "fill-color": "#FFFFFF", "fill-opacity": 0.01 } }]);
   add("bnd", data.boundaries, [{ id: "bnd-fill", type: "fill", paint: { "fill-color": "#FF3D7A", "fill-opacity": 0.2 } },
                                { id: "bnd-line", type: "line", paint: { "line-color": "#FF3D7A", "line-width": 3.5 } }]);
   renderStakes();
+  // まだ範囲を保存していないとき（初めて開いたとき）は、杭と境界のあたりを出す
+  if (!area && !fittedOnce) {
+    fittedOnce = true;
+    const pts = [];
+    data.stakes.features.forEach(f => pts.push(f.geometry.coordinates));
+    bndFeatures.forEach(f => (f.geometry.type === "Polygon" ? f.geometry.coordinates : f.geometry.type === "MultiPolygon" ? f.geometry.coordinates.flat() : [])
+      .forEach(ring => ring.forEach(c => pts.push(c))));
+    if (pts.length) {
+      const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+      map.fitBounds([[Math.min(...xs), Math.min(...ys)], [Math.max(...xs), Math.max(...ys)]], { padding: 50, maxZoom: 17, duration: 0 });
+    }
+  }
   if (!myPos) $("status").innerHTML = `境界 ${bndFeatures.length} か所・杭 ${data.stakes.features.length} 本<div class="sub">${area ? `保存した範囲（${esc(area.time)}）` : "範囲はまだ保存していません"}</div>`;
 }
 const show = store.get("show", {});
@@ -406,7 +427,7 @@ $("b-menu").onclick = async () => {
     <div class="row2">${BASES.slice(0, 2).map(([id, t]) => `<button class="act ${base === id ? "" : "sub"}" data-base="${id}">${t}</button>`).join("")}</div>
     <div class="row2">${BASES.slice(2).map(([id, t]) => `<button class="act ${base === id ? "" : "sub"}" data-base="${id}">${t}</button>`).join("")}</div>
     <h3>出すもの</h3>
-    ${[["bnd", "聞き取った境界（ピンク）"], ["stakes", "杭"], ["contours", "等高線"], ["kozu", "公図"]].map(([k, t]) =>
+    ${[["overlay", "重ねた紙の写真"], ["bnd", "聞き取った境界（ピンク）"], ["stakes", "杭"], ["contours", "等高線"], ["kozu", "公図"]].map(([k, t]) =>
       `<label class="chk"><input type="checkbox" data-show="${k}" ${show[k] === false ? "" : "checked"}> ${t}</label>`).join("")}
     <h3>このアプリについて</h3>
     <div class="note">ヤマシッペ 試作版。地図：国土地理院。記録はこのスマホとPCの中だけに保存し、ほかには送りません。</div>`);
@@ -421,6 +442,7 @@ function setBase(b) {
 }
 function applyShow() {
   const ids = { bnd: ["bnd-fill", "bnd-line"], contours: ["contours"], kozu: ["kozu", "kozu-fill"] };
+  ids.overlay = map.getStyle().layers.filter(l => l.id.startsWith("ov-")).map(l => l.id);
   for (const [k, ls] of Object.entries(ids)) ls.forEach(l => map.getLayer(l) && map.setLayoutProperty(l, "visibility", show[k] === false ? "none" : "visible"));
   renderStakes();
 }
@@ -470,12 +492,16 @@ async function saveArea() {
   const pad = 0.003;
   const area2 = { bbox: [bb[0] - pad, bb[1] - pad, bb[2] + pad, bb[3] + pad], minz, maxz, tiles: total, time: new Date().toLocaleString("ja-JP") };
   let dataOK = true;
-  try { const r = await fetch(`/api/mobile/data?bbox=${area2.bbox.join(",")}`); dataOK = r.ok; } catch (_) { dataOK = false; }
+  try {
+    const r = await fetch(`/api/mobile/data?bbox=${area2.bbox.join(",")}`); dataOK = r.ok;
+    // 重ねた紙の写真も、圏外で見られるように取っておく
+    if (r.ok) for (const o of (await r.json()).overlays || []) { const ro = await fetch(o.url); if (!ro.ok) dataOK = false; }
+  } catch (_) { dataOK = false; }
   store.set("area", area2);
   $("m-save").disabled = false;
   msg.innerHTML = fail || !dataOK
     ? `<span class="warn">保存できなかったものがあります（地図 ${fail} 枚${dataOK ? "" : "、境界などのデータ"}）。PCにつないだまま、もう一度押してください</span>`
-    : `<span class="ok">保存しました</span>（地図 ${total} 枚、境界・杭・等高線・公図）。<br>機内モードにして開き直すと、圏外でも見られるか確かめられます。`;
+    : `<span class="ok">保存しました</span>（地図 ${total} 枚、境界・杭・等高線・公図・重ねた紙の写真）。<br>機内モードにして開き直すと、圏外でも見られるか確かめられます。`;
   setTimeout(() => location.reload(), fail || !dataOK ? 60000 : 2500);
 }
 

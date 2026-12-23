@@ -14,6 +14,7 @@
   #app { display:flex; height:100%; }
   #panel { width:300px; flex:none; background:var(--forest); color:var(--paper); padding:20px; overflow:auto; }
   #panel h1 { font-size:20px; margin:0 0 4px; }
+  #panel h1 a.to-home { color:#9CC48A; font-size:12px; margin-left:8px; font-weight:400; }
   #panel p.sub { margin:0 0 20px; font-size:12px; color:#9CC48A; }
   #panel h2 { font-size:13px; margin:20px 0 8px; color:#9CC48A; letter-spacing:.08em; }
   label { display:flex; gap:8px; align-items:center; font-size:14px; padding:6px 0; cursor:pointer; }
@@ -91,6 +92,11 @@
   .q-btn { display:flex; align-items:center; gap:8px; width:100%; padding:9px 10px; font-size:14px; font-family:inherit; text-align:left; text-decoration:none;
     color:#F3F0E6; background:#1C3A2A; border:1px solid #4B6B57; border-radius:6px; cursor:pointer; }
   .q-btn:hover { border-color:#9CC48A; background:#24493A; }
+  .print-box { margin:8px 0 4px; padding:10px; border:1px solid #2F6B45; border-radius:6px; background:#163222; font-size:13px; }
+  .print-box label { display:flex; align-items:center; gap:6px; margin:6px 0; }
+  .print-box label input:not([type]), .print-box select { flex:1; padding:4px 6px; font-family:inherit; }
+  .print-box .pb-chk { gap:4px; }
+  .pb-note { color:#A9B8A6; font-size:12px; line-height:1.6; margin:4px 0; }
   .q-btn.q-main { justify-content:center; font-weight:700; background:#2F6B45; border-color:#2F6B45; }
   .q-n { flex:none; width:22px; height:22px; line-height:22px; text-align:center; border-radius:50%; background:#9CC48A; color:#10261B; font-weight:700; font-size:13px; }
   details.group { margin:18px 0 0; border-top:1px solid #2A4535; padding-top:10px; }
@@ -125,7 +131,7 @@
 <body>
 <div id="app">
   <aside id="panel">
-    <h1>ヤマシッペ</h1>
+    <h1>ヤマシッペ<a href="/home" class="to-home">← スタート画面</a></h1>
     <p class="sub">山の境界を、昔の写真と今の地図で確かめる（試作版）</p>
 
     <div class="quick">
@@ -134,6 +140,17 @@
       <button type="button" id="q-draw" class="q-btn"><span class="q-n">2</span>地図に境界を描く</button>
       <button type="button" id="q-stake" class="q-btn"><span class="q-n">3</span>杭を記録して、ずれを見る</button>
       <button type="button" id="q-phone" class="q-btn"><span class="q-n">4</span>スマホで使う</button>
+      <button type="button" id="q-print" class="q-btn"><span class="q-n">5</span>印刷用のPDFを作る</button>
+    </div>
+    <div id="print-box" class="print-box" hidden>
+      <b>印刷用のPDF（1枚）</b>
+      <div class="pb-note">地図・重ねた紙の写真・聞き取った境界・杭とずれ（m）を、1枚にまとめます。</div>
+      <label>題名 <input id="pr-title" placeholder="例：◯◯山の境界の確認図"></label>
+      <label>用紙 <select id="pr-size"><option value="A4">A4 横</option><option value="A3">A3 横</option></select></label>
+      <label>背景 <select id="pr-base"><option value="photo">今の航空写真</option><option value="pale">淡色地図</option><option value="1974">昔の航空写真 1974〜78</option><option value="1961">昔の航空写真 1961〜69</option></select></label>
+      <label class="pb-chk"><input type="checkbox" id="pr-ov" checked> 重ねた紙の写真ものせる</label>
+      <button type="button" id="pr-go" class="q-btn q-main">PDFを作る</button>
+      <div id="pr-msg" class="pb-note"></div>
     </div>
 
     <h2 id="sec-bnd">聞き取った境界</h2>
@@ -1064,6 +1081,30 @@ document.getElementById("q-home").addEventListener("click", () => {
 document.getElementById("q-draw").addEventListener("click", () => { goTo("sec-bnd"); if (!drawing) startDraw(""); });
 document.getElementById("q-stake").addEventListener("click", () => goTo("sec-stake"));
 document.getElementById("q-phone").addEventListener("click", () => { document.getElementById("phone").open = true; goTo("phone"); });
+// 印刷用のPDF
+document.getElementById("q-print").addEventListener("click", () => {
+  const box = document.getElementById("print-box");
+  box.hidden = !box.hidden;
+});
+document.getElementById("pr-go").addEventListener("click", async () => {
+  const btn = document.getElementById("pr-go"), msg = document.getElementById("pr-msg");
+  const q = new URLSearchParams({ size: document.getElementById("pr-size").value, base: document.getElementById("pr-base").value,
+    overlay: document.getElementById("pr-ov").checked ? 1 : 0, title: document.getElementById("pr-title").value });
+  btn.disabled = true; msg.textContent = "作っています（地図を取ってくるので、30秒ほどかかることがあります）…";
+  try {
+    const r = await fetch(`/api/print.pdf?${q}`);
+    if (!r.ok) throw new Error((await r.json()).detail);
+    const blob = await r.blob();
+    const name = decodeURIComponent(((r.headers.get("Content-Disposition") || "").match(/filename\*=UTF-8''([^;]+)/) || [])[1] || "kakunin.pdf");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    msg.innerHTML = `できました：<b>${esc(name)}</b><br>保存する場所を聞かれたら、選んで保存してください。PCの中の data\\prints にも同じものを残しました。`;
+  } catch (err) { msg.innerHTML = `<span style="color:#FFB3C8">${esc(err.message)}</span>`; }
+  btn.disabled = false;
+});
+
+// スタート画面の「スマホで使う」から来たとき
+if (location.hash === "#phone") setTimeout(() => document.getElementById("q-phone").click(), 300);
 // 山の景色の写真の吹き出しにある「この写真を見ながら地図に描く」
 document.addEventListener("click", e => {
   const b = e.target.closest(".draw-from");

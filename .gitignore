@@ -20,3 +20,5 @@ data/fieldphotos/
 data/_*/
 *.lnk
 data/desktop.log
+data/prints/
+data/last_work.json

@@ -2,7 +2,7 @@
 // ・画面と地図の部品：つながれば新しいものを取り、圏外なら保存したものを使う
 // ・地図タイル：一度取ったものは保存して、次からはそれを使う
 // ・スマホに持っていくデータ（境界・杭・等高線・公図）：つながれば新しいもの、圏外なら保存したもの
-const CORE = "yamashippe-core-v2";  // 画面や部品を変えたら、数字を上げる（スマホが新しいものに入れ替える）
+const CORE = "yamashippe-core-v4";  // 画面や部品を変えたら、数字を上げる（スマホが新しいものに入れ替える）
 const TILES = "yamashippe-tiles";
 const CORE_FILES = ["/m", "/static/vendor/maplibre-gl.js", "/static/vendor/maplibre-gl.css",
   "/manifest.webmanifest", "/static/icon-192.png", "/static/icon-512.png", "/static/icon-maskable-192.png", "/static/icon-maskable-512.png"];
@@ -45,6 +45,7 @@ self.addEventListener("fetch", e => {
   const url = new URL(e.request.url);
   if (url.origin !== location.origin || e.request.method !== "GET") return;
   if (url.pathname.startsWith("/tiles/")) e.respondWith(cacheFirst(e.request));
+  else if (url.pathname.startsWith("/overlay/")) e.respondWith(networkFirst(e.request, TILES, url.pathname, 8000));
   else if (url.pathname === "/api/mobile/data") e.respondWith(networkFirst(e.request, CORE, DATA_KEY, 6000));
   else if (CORE_FILES.includes(url.pathname)) e.respondWith(networkFirst(e.request, CORE, url.pathname));
 });

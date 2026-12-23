@@ -337,8 +337,80 @@ def photo_to_lonlat(meta: dict, x: float, y: float) -> tuple[float, float] | Non
 
 
 # ---------- 3. 位置合わせ ----------
+def spread_ratio(img_pts: np.ndarray) -> float:
+    """点の散らばり具合。0 に近いほど一直線（または一か所）に並んでいる。1 なら縦横に同じくらい散らばっている。"""
+    if len(img_pts) < 2:
+        return 0.0
+    s = np.linalg.svd(img_pts - img_pts.mean(axis=0), compute_uv=False)
+    return float(s[1] / s[0]) if s[0] > 0 else 0.0
+
+
+LINE_RATIO = 0.25  # これより小さいと「一直線に近い」とみなす
+
+
+def fit_similarity(img_pts: np.ndarray, merc_pts: np.ndarray) -> np.ndarray:
+    """縦横同じ割合でのばして回すだけ（相似変換）。写真は下向きが +y、地図は上向きが +y なので、上下を返して合わせる。
+    点が一直線に並んでいても、向きと大きさは決まる。"""
+    z = img_pts[:, 0] - 1j * img_pts[:, 1]
+    w = merc_pts[:, 0] + 1j * merc_pts[:, 1]
+    zc, wc = z - z.mean(), w - w.mean()
+    den = np.vdot(zc, zc).real
+    if den <= 0:
+        raise ValueError("基準点が同じ場所に重なっています。離れた場所に点を足してください")
+    a = np.vdot(zc, wc) / den  # sum(conj(zc) * wc) / sum(|zc|^2)
+    b = w.mean() - a * z.mean()
+    # w = a * (x - i y) + b を行列に直す
+    return np.float64([[a.real, a.imag, b.real], [a.imag, -a.real, b.imag], [0, 0, 1]])
+
+
+def rectify_matrix(quad: list | None) -> np.ndarray:
+    """紙の写真の四隅（左上・右上・右下・左下）を、まっすぐな長方形に直す変換。四隅が無ければ何もしない。
+    斜めから撮った紙でも、印刷された写真は長方形なので、これで撮った角度のゆがみが取れる。"""
+    if not quad or len(quad) != 4:
+        return np.eye(3)
+    q = np.float32(quad)
+    w = (np.linalg.norm(q[1] - q[0]) + np.linalg.norm(q[2] - q[3])) / 2
+    h = (np.linalg.norm(q[3] - q[0]) + np.linalg.norm(q[2] - q[1])) / 2
+    dst = np.float32([[0, 0], [w, 0], [w, h], [0, h]])
+    return cv2.getPerspectiveTransform(q, dst).astype(np.float64)
+
+
+def fit_scale(img_pts: np.ndarray, merc_pts: np.ndarray, scale: dict, north_up: bool, quad: list | None) -> np.ndarray:
+    """紙の縮尺バーで大きさを決める。北が上なら向きも決まるので、基準点は1つでよい。
+    四隅が決めてあれば、先に紙をまっすぐな長方形に直してから測る（斜めから撮った分のゆがみを取る）。"""
+    R = rectify_matrix(quad)
+    p = apply_h(R, img_pts)
+    b = apply_h(R, np.float64([scale["p1"], scale["p2"]]))
+    px = float(np.linalg.norm(b[1] - b[0]))
+    m = float(scale["m"])
+    if px < 3 or not (0 < m < 100000):
+        raise ValueError("縮尺バーの両端と長さ（m）を確かめてください")
+    lat0 = merc_to_lonlat(*merc_pts.mean(axis=0))[1]
+    s = m / px / math.cos(math.radians(lat0))  # 直した紙の1ピクセルあたりのメルカトルm
+    if north_up:
+        a = complex(s, 0)
+    else:
+        if len(p) < 2:
+            raise ValueError("北が上でないときは、向きを決めるために基準点が2つ以上必要です")
+        z = p[:, 0] - 1j * p[:, 1]
+        w = merc_pts[:, 0] + 1j * merc_pts[:, 1]
+        a = np.vdot(z - z.mean(), w - w.mean())
+        if abs(a) == 0:
+            raise ValueError("基準点が同じ場所に重なっています。離れた場所に点を足してください")
+        a = a / abs(a) * s
+    z = p[:, 0] - 1j * p[:, 1]
+    w = merc_pts[:, 0] + 1j * merc_pts[:, 1]
+    t = w.mean() - a * z.mean()
+    S = np.float64([[a.real, a.imag, t.real], [a.imag, -a.real, t.imag], [0, 0, 1]])
+    return S @ R
+
+
 def fit_transform(img_pts: np.ndarray, merc_pts: np.ndarray, method: str) -> tuple[np.ndarray, str]:
     n = len(img_pts)
+    if method == "similarity" or (method == "auto" and (n < 3 or spread_ratio(img_pts) < LINE_RATIO)):
+        if n < 2:
+            raise ValueError("基準点が2つ以上必要です")
+        return fit_similarity(img_pts, merc_pts), "similarity"
     if n < 3:
         raise ValueError("基準点が3つ以上必要です")
     if method == "auto":
@@ -399,7 +471,8 @@ def set_offset(pid: str, east_m: float, north_m: float) -> dict:
     return g
 
 
-def georeference(pid: str, refs: list[dict], method: str = "auto", datum: str = "jgd") -> dict:
+def georeference(pid: str, refs: list[dict], method: str = "auto", datum: str = "jgd",
+                 scale: dict | None = None, north_up: bool = False) -> dict:
     if datum not in ("jgd", "tokyo"):
         raise ValueError("測地系は jgd（今の地図）か tokyo（旧日本測地系）です")
     meta = load_meta(pid)
@@ -417,7 +490,17 @@ def georeference(pid: str, refs: list[dict], method: str = "auto", datum: str = 
         merc_pts.append(lonlat_to_merc(lon, lat))
         used.append(row)
     img_pts, merc_pts = np.float64(img_pts), np.float64(merc_pts)
-    H, method = fit_transform(img_pts, merc_pts, method)
+    if not len(img_pts):
+        raise ValueError("緯度経度が入った基準点がありません")
+    meta["scale_bar"] = scale
+    meta["north_up"] = bool(north_up)
+    use_scale = scale is not None and (method == "scale" or (method == "auto" and (
+        len(img_pts) < 5 or spread_ratio(img_pts) < LINE_RATIO)))
+    if use_scale:
+        H = fit_scale(img_pts, merc_pts, scale, north_up, meta.get("crop_quad"))
+        method = "scale_north" if north_up else "scale"
+    else:
+        H, method = fit_transform(img_pts, merc_pts, method)
 
     lat0 = merc_to_lonlat(*merc_pts.mean(axis=0))[1]
     k = math.cos(math.radians(lat0))  # メルカトルのmを、地上のmに直す係数
@@ -425,8 +508,23 @@ def georeference(pid: str, refs: list[dict], method: str = "auto", datum: str = 
     for u, e in zip(used, res):
         u["residual_m"] = round(float(e), 1)
     rms = float(np.sqrt(np.mean(res**2))) if len(res) else 0.0
-    exact = (method == "affine" and len(res) == 3) or (method == "projective" and len(res) == 4)
-    if exact:
+    exact = ((method == "similarity" and len(res) == 2) or (method == "affine" and len(res) == 3)
+             or (method == "projective" and len(res) == 4))
+    lined = len(res) >= 2 and spread_ratio(img_pts) < LINE_RATIO
+    if use_scale:
+        note = ("紙の縮尺バーで大きさを決め、" + ("紙の上を北として" if north_up else "基準点から向きを決めて") +
+                ("、四隅で紙のゆがみを直して" if meta.get("crop_quad") else "") + "重ねました。"
+                "地図に重ねた写真の林の境目や道が合っているかを目で確かめてください。")
+        if len(res) == 1:
+            note += "基準点が1つなので、ずれは0 mになります（打ち間違いは確かめられません）。"
+    elif lined:
+        note = ("基準点が一直線（または一か所）に近いので、ゆがめずに「縦横同じ割合でのばして回すだけ」で重ねました。"
+                "このときの「ずれ」は小さく出やすいので、地図に重ねた写真の林の境目や道が合っているかを目で確かめてください。"
+                "線から離れた場所に点を足すと、正確になります。")
+        if method != "similarity":
+            note = ("基準点が一直線（または一か所）に近いため、写真が大きくねじれているかもしれません。"
+                    "「くわしい設定」の重ね方を「自動」にするか、線から離れた場所に点を足してください。")
+    elif exact:
         note = ("今の点数では、計算がちょうど点を通るため、ずれで打ち間違いを確かめられません。"
                 "地図に重ねた写真の道や川が合っているかを目で確かめるか、基準点を足してください。")
     elif rms > 10:
@@ -441,32 +539,84 @@ def georeference(pid: str, refs: list[dict], method: str = "auto", datum: str = 
         note = f"{note}\n{tip}" if note else tip
 
     # 確認用：写真を地図の向きに並べ直した画像
-    img = load_original(pid)
-    h, w = img.shape[:2]
-    corners = apply_h(H, np.float64([[0, 0], [w, 0], [w, h], [0, h]]))
-    (x0, y0), (x1, y1) = corners.min(axis=0), corners.max(axis=0)
-    gsd = math.dist(corners[0], corners[1]) / w  # 写真1ピクセルあたりのメルカトルm
-    scale = max(gsd, (x1 - x0) / 4096, (y1 - y0) / 4096)
-    ow, oh = int((x1 - x0) / scale) + 1, int((y1 - y0) / scale) + 1
-    to_out = np.float64([[1 / scale, 0, -x0 / scale], [0, -1 / scale, y1 / scale], [0, 0, 1]])
-    rgba = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA)
-    warped = cv2.warpPerspective(rgba, to_out @ H, (ow, oh), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
-    d = photo_dir(pid)
-    cv2.imencode(".png", warped)[1].tofile(str(d / "aligned.png"))
-    w_, n_ = merc_to_lonlat(x0, y1)
-    e_, s_ = merc_to_lonlat(x1, y0)
+    url, coords, gsd = render_aligned(pid, meta, H)
 
-    coords = [[w_, n_], [e_, n_], [e_, s_], [w_, s_]]
     meta["refs"] = refs
     meta["georef"] = {
         "method": method, "datum": datum, "matrix": H.tolist(), "k": k, "offset_m": [0.0, 0.0],
         "rms_m": round(rms, 1), "points": used, "note": note,
-        "preview": {"url": f"/data/oldphotos/{pid}/aligned.png?v={int(datetime.now().timestamp())}",
-                    "coordinates": coords, "base_coordinates": coords},
+        "preview": {"url": url, "coordinates": coords, "base_coordinates": coords},
         "ground_m_per_px": round(gsd * k, 2),
     }
     save_meta(pid, meta)
     return meta["georef"]
+
+
+# ---------- 使う範囲（紙の写真の、印刷された写真の四隅） ----------
+def crop_mask(meta: dict, shape: tuple) -> np.ndarray | None:
+    """使う範囲が決めてあれば、その内側が 255 のマスク。決めていなければ None。"""
+    q = meta.get("crop_quad")
+    if not q or len(q) < 3:
+        return None
+    m = np.zeros(shape[:2], np.uint8)
+    cv2.fillPoly(m, [np.int32(np.round(q))], 255)
+    return m
+
+
+def render_aligned(pid: str, meta: dict, H: np.ndarray) -> tuple[str, list, float]:
+    """写真を地図の向きに並べ直した画像（aligned.png）を作る。使う範囲の外は透明にする。
+    返り値：画像のURL、四隅の緯度経度（北西・北東・南東・南西）、写真1ピクセルあたりのメルカトルm。"""
+    img = load_original(pid)
+    h, w = img.shape[:2]
+    full = apply_h(H, np.float64([[0, 0], [w, 0], [w, h], [0, h]]))
+    gsd = math.dist(full[0], full[1]) / w
+    rgba = cv2.cvtColor(img, cv2.COLOR_BGR2BGRA)
+    m = crop_mask(meta, img.shape)
+    if m is not None:
+        rgba[:, :, 3] = m
+        corners = apply_h(H, np.float64(meta["crop_quad"]))
+    else:
+        corners = full
+    (x0, y0), (x1, y1) = corners.min(axis=0), corners.max(axis=0)
+    scale = max(gsd, (x1 - x0) / 4096, (y1 - y0) / 4096)
+    ow, oh = int((x1 - x0) / scale) + 1, int((y1 - y0) / scale) + 1
+    to_out = np.float64([[1 / scale, 0, -x0 / scale], [0, -1 / scale, y1 / scale], [0, 0, 1]])
+    warped = cv2.warpPerspective(rgba, to_out @ H, (ow, oh), flags=cv2.INTER_LINEAR, borderValue=(0, 0, 0, 0))
+    cv2.imencode(".png", warped)[1].tofile(str(photo_dir(pid) / "aligned.png"))
+    w_, n_ = merc_to_lonlat(x0, y1)
+    e_, s_ = merc_to_lonlat(x1, y0)
+    url = f"/data/oldphotos/{pid}/aligned.png?v={int(datetime.now().timestamp() * 1000)}"
+    return url, [[w_, n_], [e_, n_], [e_, s_], [w_, s_]], gsd
+
+
+def set_crop(pid: str, quad: list | None) -> dict:
+    """使う範囲を保存する（None なら取り消し）。位置合わせ済みなら、重ねた画像を作り直す（微調整はそのまま）。"""
+    meta = load_meta(pid)
+    if quad is not None:
+        if len(quad) != 4:
+            raise ValueError("使う範囲は、四隅の4点で決めてください")
+        q = np.float64(quad)
+        w, h = meta.get("width") or 1e9, meta.get("height") or 1e9
+        if not np.isfinite(q).all():
+            raise ValueError("四隅の位置が正しくありません")
+        q[:, 0] = q[:, 0].clip(0, w)
+        q[:, 1] = q[:, 1].clip(0, h)
+        # クリックした順がばらばらでも、ねじれない四角形になるように、中心のまわりの角度で並べる
+        c = q.mean(axis=0)
+        q = q[np.argsort(np.arctan2(q[:, 1] - c[1], q[:, 0] - c[0]))]
+        if cv2.contourArea(np.float32(q)) < 0.01 * w * h:
+            raise ValueError("使う範囲が小さすぎます。印刷された写真の四隅を押してください")
+        meta["crop_quad"] = [[round(float(x), 1), round(float(y), 1)] for x, y in q]
+    else:
+        meta.pop("crop_quad", None)
+    g = meta.get("georef")
+    if g:
+        url, coords, _ = render_aligned(pid, meta, np.float64(g["matrix"]))
+        g["preview"]["url"] = url
+        g["preview"]["base_coordinates"] = coords
+        g["preview"]["coordinates"] = _shifted_coords(g)
+    save_meta(pid, meta)
+    return meta
 
 
 # ---------- 4. 赤い線を取り出す ----------
@@ -497,6 +647,9 @@ def extract(pid: str, pen_rgb: list[int] | None = None) -> dict:
     img = load_original(pid)
     side = max(img.shape[:2])
     mask = pen_mask(img, pen_rgb)
+    cm = crop_mask(meta, img.shape)
+    if cm is not None:  # 使う範囲の外（紙の余白に書いた字など）は境界にしない
+        mask[cm == 0] = 0
     # 基準点の青は除く（紫っぽいペンが混ざらないように）
     mask[blue_mask(img) > 0] = 0
 

@@ -37,7 +37,43 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 def start():
     """起動したときに開く入り口。毎回ちがう住所（?t=時刻）に送るので、ブラウザーに残った古い画面は使われない。"""
     from fastapi.responses import RedirectResponse
-    return RedirectResponse(f"/?t={int(datetime.now().timestamp())}", status_code=302, headers=NO_CACHE)
+    return RedirectResponse(f"/home?t={int(datetime.now().timestamp())}", status_code=302, headers=NO_CACHE)
+
+
+@app.get("/home")
+def home():
+    """スタート画面（続きから・新しく始める・地図を見る）。"""
+    return FileResponse(STATIC / "start.html", headers=NO_CACHE)
+
+
+LAST_WORK = DATA / "last_work.json"
+
+
+class LastWorkIn(BaseModel):
+    photo_id: str
+
+
+@app.post("/api/last_work")
+def set_last_work(body: LastWorkIn):
+    """最後に開いた写真を覚えておく（スタート画面の「続きから」に使う）。"""
+    meta = _photo_call(oldphoto.load_meta, body.photo_id)
+    LAST_WORK.write_text(json.dumps({"photo_id": body.photo_id, "name": meta.get("name", ""),
+                                     "at": datetime.now().isoformat(timespec="seconds")}, ensure_ascii=False), encoding="utf-8")
+    return {"ok": True}
+
+
+@app.get("/api/last_work")
+def get_last_work():
+    """最後に開いた写真と、そのときの進み具合。写真が片付けられていたら、無しとする。"""
+    try:
+        w = json.loads(LAST_WORK.read_text(encoding="utf-8"))
+        meta = oldphoto.load_meta(w["photo_id"])
+    except (OSError, ValueError, KeyError, FileNotFoundError):
+        return {"photo_id": None}
+    g = meta.get("georef")
+    step = ("地図に重ねてあります" if g else
+            "目印を置いています" if meta.get("refs") else "写真を取り込みました")
+    return {**w, "step": step, "image": meta.get("image")}
 
 
 @app.get("/")
@@ -525,6 +561,26 @@ def mobile_data(bbox: str = ""):
             for f in read(BOUNDARIES / f"{b['name']}.geojson"):
                 f["properties"]["出どころ"] = b["title"]
                 bnd.append(f)
+    # 重ねた紙の写真：境界のもとになった写真と、最後に開いた写真（位置合わせ済みのものだけ）
+    pids = [f["properties"].get("写真ID") for f in bnd if f["properties"].get("写真ID")]
+    try:
+        pids.append(json.loads(LAST_WORK.read_text(encoding="utf-8"))["photo_id"])
+    except (OSError, ValueError, KeyError):
+        pass
+    overlays = []
+    for pid in dict.fromkeys(pids):
+        try:
+            meta = oldphoto.load_meta(pid)
+        except (ValueError, FileNotFoundError):
+            continue
+        g = meta.get("georef")
+        if not g:
+            continue
+        c = g["preview"]["coordinates"]
+        if bb and (max(p[0] for p in c) < bb[0] or min(p[0] for p in c) > bb[2] or
+                   max(p[1] for p in c) < bb[1] or min(p[1] for p in c) > bb[3]):
+            continue
+        overlays.append({"id": pid, "name": meta.get("name", ""), "url": f"/overlay/{pid}.png", "coordinates": c})
     cont = [f for p in sorted((DATA / "contours").glob("*.geojson")) for f in read(p)] if (DATA / "contours").exists() else []
     kozu = [f for p in sorted((DATA / "kozu").glob("*.geojson")) for f in read(p)] if (DATA / "kozu").exists() else []
     fc = lambda feats: {"type": "FeatureCollection", "features": feats}
@@ -532,7 +588,51 @@ def mobile_data(bbox: str = ""):
             "boundaries": fc(_clip(bnd, bb, ("番号", "所有者", "地番", "状態", "面積_m2", "出どころ"))),
             "stakes": fc(_clip(list_stakes()["features"], bb)),
             "contours": fc(_clip(cont, bb, ("標高", "種類"))),
-            "kozu": fc(_clip(kozu, bb, ("地番", "大字名", "小字名")))}
+            "kozu": fc(_clip(kozu, bb, ("地番", "大字名", "小字名"))),
+            "overlays": overlays}
+
+
+@app.get("/api/print.pdf")
+def print_pdf(size: str = "A4", base: str = "photo", overlay: int = 1, title: str = ""):
+    """印刷用の成果図（地図＋境界＋杭とずれ）を、PDF 1枚にする。data/prints/ にも残す。"""
+    from fastapi.responses import Response
+    from urllib.parse import quote
+    from app import report
+    if size not in ("A4", "A3") or base not in TILE_LAYERS:
+        raise HTTPException(400, "用紙（A4/A3）か背景の指定が正しくありません")
+    md = mobile_data()
+    bnd = []
+    for b in boundary_index():
+        if b["latest"]:
+            bnd += json.loads((BOUNDARIES / f"{b['name']}.geojson").read_text(encoding="utf-8")).get("features", [])
+    for f in bnd:
+        f["properties"].setdefault("出どころ", "")
+    stakes = list_stakes()["features"]
+    for s in stakes:
+        s["_d"] = report.nearest_m(*s["geometry"]["coordinates"], bnd) if bnd else None
+    overlays = [{**o, "path": str(oldphoto.photo_dir(o["id"]) / "aligned.png")} for o in md.get("overlays", [])]
+    font = materials.load_script("make_sheet").register_font()
+    try:
+        pdf = report.build(bnd, stakes, overlays, fetch_tile, font, size=size, base_layer=base,
+                           with_overlay=bool(overlay), title=title.strip()[:40])
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    name = f"境界の確認図_{datetime.now():%Y%m%d-%H%M}_{size}.pdf"
+    out = DATA / "prints"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / name).write_bytes(pdf)
+    return Response(pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f"attachment; filename=\"kakunin.pdf\"; filename*=UTF-8''{quote(name)}"})
+
+
+@app.get("/overlay/{pid}.png")
+def overlay_image(pid: str):
+    """地図に重ねた紙・古い写真の画像（スマホで圏外でも見られるよう、いつも同じ住所で出す）。"""
+    d = _photo_call(oldphoto.photo_dir, pid)
+    f = d / "aligned.png"
+    if not f.exists():
+        raise HTTPException(404, "まだ地図に重ねていません")
+    return FileResponse(f, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
 
 class RefsIn(BaseModel):
@@ -705,13 +805,50 @@ class GeorefIn(BaseModel):
     refs: list[dict]
     method: str = "auto"
     datum: str = "jgd"  # jgd=今の地図（世界測地系） / tokyo=旧日本測地系
+    scale: dict | None = None  # 紙の縮尺バー {"p1": [x, y], "p2": [x, y], "m": 30}
+    north_up: bool = False      # 紙の上が北（地理院の閲覧サービスの印刷など）
 
 
 @app.post("/api/oldphotos/{pid}/georef")
 def georef_oldphoto(pid: str, body: GeorefIn):
-    if body.method not in ("auto", "affine", "projective"):
-        raise HTTPException(400, "method は auto / affine / projective のどれかです")
-    return _photo_call(oldphoto.georeference, pid, body.refs, body.method, body.datum)
+    if body.method not in ("auto", "scale", "similarity", "affine", "projective"):
+        raise HTTPException(400, "method は auto / scale / similarity / affine / projective のどれかです")
+    if body.scale is not None:
+        try:
+            body.scale = {"p1": [float(v) for v in body.scale["p1"]][:2], "p2": [float(v) for v in body.scale["p2"]][:2],
+                          "m": float(body.scale["m"])}
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, "縮尺バーの指定が正しくありません")
+    return _photo_call(oldphoto.georeference, pid, body.refs, body.method, body.datum, body.scale, body.north_up)
+
+
+class PhotoPointsIn(BaseModel):
+    points: list[list[float]]  # 写真の上の点 [[x, y], ...]
+
+
+@app.post("/api/oldphotos/{pid}/to_lonlat")
+def photo_points_to_lonlat(pid: str, body: PhotoPointsIn):
+    """写真の上の点を、位置合わせ（微調整も含む）で経度・緯度に直す。写真の上で手で描いた境界に使う。"""
+    def run(pid: str) -> list:
+        meta = oldphoto.load_meta(pid)
+        if not meta.get("georef"):
+            raise ValueError("先に「計算して地図に重ねる」で位置合わせをしてください")
+        out = []
+        for p in body.points[:2000]:
+            ll = oldphoto.photo_to_lonlat(meta, float(p[0]), float(p[1]))
+            out.append([round(ll[0], 7), round(ll[1], 7)])
+        return out
+    return {"coordinates": _photo_call(run, pid)}
+
+
+class CropIn(BaseModel):
+    quad: list[list[float]] | None = None  # 写真の上の四隅 [[x, y], ...]。None で取り消し
+
+
+@app.put("/api/oldphotos/{pid}/crop")
+def crop_oldphoto(pid: str, body: CropIn):
+    """紙の写真の「使う範囲」（印刷された写真の四隅）を保存する。外側は地図に重ねず、線も取り出さない。"""
+    return _photo_call(oldphoto.set_crop, pid, body.quad)
 
 
 class OffsetIn(BaseModel):

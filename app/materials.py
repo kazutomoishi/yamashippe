@@ -228,11 +228,46 @@ def geojson_to_fgb(src: Path, dst: Path, log=print) -> int:
     return n
 
 
+_OAZA_CACHE: dict[str, tuple[float, set[str]]] = {}
+
+
+def oaza_names(code: str) -> set[str] | None:
+    """その市の公図（.fgb）にある、位置の分かる筆の大字名の一覧。.fgb がまだ無ければ None。"""
+    fgb = RAW / f"{code}.fgb"
+    if not fgb.exists():
+        return None
+    mt = fgb.stat().st_mtime
+    hit = _OAZA_CACHE.get(code)
+    if hit and hit[0] == mt:
+        return hit[1]
+    import fiona
+    names: set[str] = set()
+    with fiona.open(fgb) as src:
+        for f in src:
+            n = (f["properties"] or {}).get("大字名")
+            if n:
+                names.add(str(n))
+    _OAZA_CACHE[code] = (mt, names)
+    return names
+
+
+def oaza_missing(code: str, oaza: str) -> bool:
+    """住所検索で出た大字（例「大字◯◯」「◯◯」）の筆が、位置の分かる公図に1筆も無いか。"""
+    if not oaza:
+        return False
+    names = oaza_names(code)
+    if names is None:
+        return False  # まだ変換していないので分からない
+    key = oaza.replace("大字", "").strip()
+    return not any(key and key in n for n in names)
+
+
 def muni_advice(m: dict, pid: str) -> dict:
     z = find_source(m["code"])
     city = m["name"].split(" ")[-1]
     return {
         **m,
+        "oaza_missing": oaza_missing(m["code"], m.get("oaza", "")),
         "zip": z.name if z else None,
         "search_url": G_SEARCH + urllib.parse.quote(f"登記所備付地図データ {city}"),
         "search_words": f"登記所備付地図データ {city}",
