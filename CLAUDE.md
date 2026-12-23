@@ -59,7 +59,7 @@ uvicorn app.main:app --reload    # http://127.0.0.1:8000
 | app/materials.py | 写真の範囲に等高線・公図があるか調べ、無ければ作る。何市か（国土地理院の住所検索）。境界の候補づくりの呼び出し |
 | app/ocr.py | 手書きの読み取り（RapidOCR 1.2.3、PCの中だけ。通信しないことを確認済み） |
 | app/static/index.html | 地図の画面（背景、航空写真、等高線、公図、境界の候補、聞き取った境界と名前・地番の入力）、境界の杭とずれ（m）） |
-| app/static/georef.html | 古い写真の画面（手順1〜7。1に「写真の四隅を決める」、3に「紙の縮尺で大きさを決める」と見比べボタン、6に「写真の上に手で描く」（押したままなぞる）。7は境界の杭：青い▲と緯度・経度。数字なしの▲は行けなかった杭）。?photo=<ID> でその写真を開く |
+| app/static/georef.html | 古い写真の画面（手順1〜8。1に「写真の四隅を決める」、3に「紙の縮尺で大きさを決める」と見比べボタン、6に「写真の上に手で描く」（押したままなぞる）。7は境界の杭：青い▲と緯度・経度。数字なしの▲は行けなかった杭。8は「確定して保存」→ POST /api/oldphotos/<ID>/confirm で data/confirmed/<ID>_<日時>/ に写真・位置合わせ・この写真の境界・杭を写して残す）。?photo=<ID> でその写真を開く。?new=1（新しく始める）では前の杭を出さず茨城県北部の全体から始める。真ん中と右の境目はドラッグで幅を変えられる（localStorage に覚える） |
 | app/static/start.html | スタート画面（/home。起動すると /start → ここ）。続きから（data/last_work.json の写真）・新しく始める・地図を見る・スマホで使う |
 | app/report.py | 印刷用のPDF（/api/print.pdf?size=A4|A3&base=…&overlay=1&title=…）。地図＋重ねた紙の写真＋境界＋杭とずれ＋表＋出典。data/prints にも残す（GitHub に上げない） |
 | ヤマシッペ.lnk / app/desktop.py | ふだんの起動。光る山のアイコンのショートカット → pythonw -m app.desktop。専用ウィンドウ（WebView2）、黒い画面なし、閉じるとサーバーも止まる。うまく動かないときの記録は data/desktop.log。.lnk はPCごとに作る（GitHub に上げない） |
@@ -74,6 +74,8 @@ uvicorn app.main:app --reload    # http://127.0.0.1:8000
 | scripts/make_candidates.py | 境界の候補（尾根・谷・林相の境目） |
 | scripts/make_sheet.py / read_sheet.py | 用紙（ArUcoマーカー付きPDF）の流れ。古い写真の流れとは別 |
 | yamashippe_assets/ | チャットで作ったアイコン案と紹介ページ（site/yamashippe.html）。README_assets.md を参照。**アイコンは案A「光る山」に決定**（2026-10-28）。app/static/icon-*.png・icon-maskable-*.png・icon.ico・favicon.png は案Aから作ったもの |
+| data/confirmed/ | 「確定して保存」で残した確定版（GitHub に上げない）。前の確定版は消さない |
+| docs/045-ヤマシッペ説明用_r*.pptx | UDC2026 本応募の説明資料（本人のドラフト r5 → r6 で今のアプリに合わせ、画面のページと使い方①②③を足した）。父の紙と山の画面が入るので GitHub に上げない |
 | data/stakes/stakes.geojson | 境界の杭の記録（GPS／受信機の数字／行けない）。取り消しは印を付けて残す |
 | data/fieldphotos/ | スマホで撮った山の景色の写真と、撮った場所・目印（GitHub に上げない） |
 | data/tiles/ | スマホ用に中継した地図タイル（GitHub に上げない） |
@@ -104,6 +106,8 @@ uvicorn app.main:app --reload    # http://127.0.0.1:8000
 - **旧名ヤマシルベ**：このフォルダーの中はそろえた（yamashippe_assets/README_assets.md の旧名は、改名の記録とサーバーの置き場所なのでそのまま）。claude.ai の古い資料4つ（ヤマシルベ 試作のしくみ／投資家向けピッチ／試作計画書／販促資料）は旧名のまま。直してよいか本人に聞く。
 - 手書きの名前（ひらがな・カタカナ）の読み取りは弱い。数字はよく読める。
 - 境界の候補の量の調整（scripts/make_candidates.py の MIN_RELIEF_M=20 など）は、本物の山でまだ。
+
+- **12/23 夜の追加**：説明資料 r6（15枚）。古い写真の画面に手順8「確定して保存」、新しく始めるで前の杭を出さない、境目のドラッグ。父の写真の範囲の等高線（data/contours/photo-bf5f…）を作った。本人の確認待ち：r6 の8〜10枚目、境目のドラッグ。
 
 ## 次にやること（候補）
 

@@ -71,9 +71,60 @@ def get_last_work():
     except (OSError, ValueError, KeyError, FileNotFoundError):
         return {"photo_id": None}
     g = meta.get("georef")
-    step = ("地図に重ねてあります" if g else
+    c = meta.get("confirmed")
+    step = (f"確定済み（{c['when']}）" if c else
+            "地図に重ねてあります" if g else
             "目印を置いています" if meta.get("refs") else "写真を取り込みました")
-    return {**w, "step": step, "image": meta.get("image")}
+    return {**w, "step": step, "image": meta.get("image"), "confirmed": bool(c)}
+
+
+CONFIRMED = DATA / "confirmed"
+
+
+@app.post("/api/oldphotos/{pid}/confirm")
+def confirm_oldphoto(pid: str):
+    """作業を確定して保存する。その時点の位置合わせ・この写真の境界・杭を data/confirmed/ に写して残す。
+    もう一度押すと、新しい確定版が増える（前の確定版は消さない）。"""
+    import shutil
+    meta = _photo_call(oldphoto.load_meta, pid)
+    if not meta.get("georef"):
+        raise HTTPException(400, "まだ地図に重ねていません。手順3の「計算して地図に重ねる」をしてから確定してください")
+    now = datetime.now()
+    out = CONFIRMED / f"{pid}_{now:%Y%m%d-%H%M%S}"
+    out.mkdir(parents=True, exist_ok=True)
+    src = oldphoto.photo_dir(pid)
+    for p in src.iterdir():   # 写真・重ねた画像・位置合わせの記録
+        if p.is_file():
+            shutil.copy2(p, out / p.name)
+    # この写真の境界：赤い線から取り出したもの（いちばん新しいもの）と、写真を見て手で描いたもの（それぞれ新しいもの）
+    feats, files = [], []
+    for b in boundary_index():
+        if not b["latest"]:
+            continue
+        path = BOUNDARIES / f"{b['name']}.geojson"
+        fs = json.loads(path.read_text(encoding="utf-8")).get("features", [])
+        if b["source"] == f"photo-{pid}":
+            mine = fs
+        elif b["source"].startswith("hand-"):
+            mine = [f for f in fs if (f.get("properties") or {}).get("写真ID") == pid]
+        else:
+            continue
+        if mine:
+            feats += mine
+            files.append(b["name"])
+    (out / "boundaries.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": feats},
+                                                       ensure_ascii=False, indent=1), encoding="utf-8")
+    stakes = [s for s in load_stakes().get("features", []) if not s["properties"].get("取り消し")]
+    (out / "stakes.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": stakes},
+                                                   ensure_ascii=False, indent=1), encoding="utf-8")
+    when = f"{now.month}/{now.day} {now:%H:%M}"
+    info = {"when": when, "at": now.isoformat(timespec="seconds"), "folder": f"data/confirmed/{out.name}",
+            "boundaries": len(feats), "boundary_files": files, "stakes": len(stakes)}
+    (out / "confirmed.json").write_text(json.dumps(info, ensure_ascii=False, indent=1), encoding="utf-8")
+    meta = oldphoto.load_meta(pid)
+    meta["confirmed"] = info
+    oldphoto.save_meta(pid, meta)
+    return info
 
 
 @app.get("/")

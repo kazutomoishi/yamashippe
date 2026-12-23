@@ -46,6 +46,11 @@
   #photo { width:100%; height:100%; display:block; cursor:grab; }
   #photo.add { cursor:crosshair; }
   #map { flex:1; min-width:0; background:#fff; }
+  #splitter { flex:0 0 10px; cursor:col-resize; background:#1C3A2A; position:relative; touch-action:none; }
+  #splitter::after { content:"⋮"; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); color:#9CC48A; font-size:18px; line-height:1; }
+  #splitter:hover, #splitter.drag { background:#2E5A40; }
+  body.splitting { cursor:col-resize; user-select:none; }
+  body.splitting #map, body.splitting #photo-wrap { pointer-events:none; }
   .pane-label { position:absolute; left:10px; top:10px; background:rgba(16,38,27,.85); color:var(--paper); font-size:12px; padding:4px 8px; border-radius:4px; pointer-events:none; }
   #mode { position:absolute; left:50%; top:10px; transform:translateX(-50%); background:var(--pink); color:#fff; font-size:13px; font-weight:700; padding:6px 12px; border-radius:4px; display:none; z-index:5; }
   .ref.hover { outline:3px solid #FFD400; }
@@ -83,7 +88,7 @@
   ol.ways { padding-left:18px; margin:0 0 8px; }
   ol.ways li { margin-bottom:4px; }
   .s-sum { background:rgba(255,255,255,.08); border-radius:4px; padding:6px 8px; margin-top:6px; }
-  @media (max-width: 900px) { #app { flex-direction:column; } #panel { width:100%; max-height:45%; } #views { flex-direction:column; } }
+  @media (max-width: 900px) { #app { flex-direction:column; } #panel { width:100%; max-height:45%; } #views { flex-direction:column; } #splitter { display:none; } }
   .kui-pin { display: flex; align-items: center; gap: 4px; pointer-events: none; }
   .kui-pin::before { content: ""; width: 12px; height: 12px; border-radius: 50%; background: #2EBD59; border: 2px solid #fff; box-shadow: 0 0 2px #000; }
   .kui-pin span { background: rgba(0,0,0,.7); color: #fff; font-size: 12px; padding: 1px 5px; border-radius: 3px; }
@@ -233,6 +238,14 @@
       <div class="row" style="margin-top:8px"><button id="ssave" class="primary" disabled>保存して、ずれを出す</button></div>
       <div id="s-result" class="result"></div>
     </div>
+    <div class="step">
+      <h2><span>8</span>作業を確定して保存</h2>
+      <p class="hint">ここまでの作業は自動で残っているので、途中でやめても、スタート画面の「続きから」で再開できます。<br>
+      重ね方・境界・杭に納得したら「確定して保存」を押します。その時点の<b>位置合わせ・この写真の境界・杭</b>を、確定版として別に残します。あとで直したら、もう一度押せば新しい確定版が増えます（前の確定版は消えません）。</p>
+      <div id="cf-status" class="hint"></div>
+      <div class="row"><button id="confirm" class="primary" disabled>確定して保存</button></div>
+      <div id="cf-result" class="result"></div>
+    </div>
   </aside>
 
   <div id="views">
@@ -241,6 +254,7 @@
       <div class="pane-label">古い写真（ホイールで拡大、ドラッグで移動）</div>
       <div id="mode"></div>
     </div>
+    <div id="splitter" title="ドラッグすると、古い写真と地図の幅を変えられます（ダブルクリックで半分ずつに戻す）"></div>
     <div id="map"></div>
   </div>
 </div>
@@ -252,6 +266,7 @@ const $ = id => document.getElementById(id);
 const esc = t => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 let photo = null;        // 写真の情報（サーバーの meta）
+const START_NEW = new URLSearchParams(location.search).get("new") === "1";  // スタート画面の「新しく始める」から来た
 let refs = [];           // 基準点 {n, x, y, lat, lon, crop, residual_m}
 let polys = [];          // 取り出した線（写真のピクセル座標）
 let penRGB = null;
@@ -420,6 +435,33 @@ window.addEventListener("mouseup", e => {
 });
 window.addEventListener("resize", resize);
 
+// 古い写真と地図の境目をドラッグして、幅を変える（幅は覚えておく）
+{
+  const sp = $("splitter"), wrap = $("photo-wrap"), views = $("views");
+  const apply = ratio => {
+    if (ratio == null) { wrap.style.flex = ""; $("map").style.flex = ""; }
+    else { wrap.style.flex = `0 0 ${(ratio * 100).toFixed(1)}%`; $("map").style.flex = "1 1 0"; }
+    resize(); try { map.resize(); } catch (_) {}
+  };
+  const saved = Number(localStorage.getItem("georef-split"));
+  if (saved > 0.1 && saved < 0.9 && innerWidth > 900) requestAnimationFrame(() => apply(saved));
+  sp.addEventListener("pointerdown", e => {
+    if (innerWidth <= 900) return;
+    sp.setPointerCapture(e.pointerId); sp.classList.add("drag"); document.body.classList.add("splitting");
+    const move = ev => {
+      const r = views.getBoundingClientRect();
+      const ratio = Math.min(0.85, Math.max(0.15, (ev.clientX - r.left) / r.width));
+      apply(ratio); localStorage.setItem("georef-split", ratio.toFixed(3));
+    };
+    const up = () => {
+      sp.classList.remove("drag"); document.body.classList.remove("splitting");
+      sp.removeEventListener("pointermove", move); sp.removeEventListener("pointerup", up); sp.removeEventListener("pointercancel", up);
+    };
+    sp.addEventListener("pointermove", move); sp.addEventListener("pointerup", up); sp.addEventListener("pointercancel", up);
+  });
+  sp.addEventListener("dblclick", () => { localStorage.removeItem("georef-split"); apply(null); });
+}
+
 function setMode(m) {
   mode = m;
   cv.classList.toggle("add", m === "add" || m === "pen" || m === "stake" || m === "crop" || m === "scale" || m === "trace");
@@ -471,6 +513,11 @@ map.once("style.load", async () => {
     const gj = await (await fetch(k.url)).json();
     map.addSource(`kozu-${k.name}`, { type: "geojson", data: gj });
     map.addLayer({ id: `kozu-${k.name}`, type: "line", source: `kozu-${k.name}`, paint: { "line-color": "#FFFFFF", "line-width": 1, "line-opacity": 0.8 } });
+  }
+  // 「新しく始める」で開いたときは、前の作業の杭は出さず、茨城県北部の全体から始める
+  if (START_NEW) {
+    if (!(photo && photo.georef)) map.fitBounds([[140.25, 36.45], [140.85, 36.95]], { padding: 20, duration: 0 });
+    return;
   }
   // 記録した杭の印を出し、杭があれば杭のあたりから始める（紙の場所を探しやすくする）
   let kui = [];
@@ -578,7 +625,30 @@ async function openPhoto(meta) {
   resize(); fit(); renderRefs(); renderMapRefs();
   if (meta.georef) showGeoref(meta.georef);
   showTraced();
+  showConfirmed();
 }
+
+// 8 作業を確定して保存
+function showConfirmed() {
+  $("confirm").disabled = !(photo && photo.georef);
+  $("cf-result").innerHTML = "";
+  const c = photo && photo.confirmed;
+  $("cf-status").innerHTML = !photo ? "" : c
+    ? `<b>確定済み</b>（${esc(c.when)}）。直したら、もう一度押してください。`
+    : photo.georef ? "まだ確定していません。" : "手順3で地図に重ねると、確定できます。";
+}
+$("confirm").onclick = async () => {
+  if (!photo) return;
+  $("confirm").disabled = true; $("cf-result").textContent = "保存しています…";
+  try {
+    const r = await fetch(`/api/oldphotos/${photo.id}/confirm`, { method: "POST" });
+    const b = await r.json(); if (!r.ok) throw new Error(b.detail);
+    photo.confirmed = b; showConfirmed();
+    $("cf-result").innerHTML = `<b>確定して保存しました</b>（${esc(b.when)}）。境界 ${b.boundaries} か所・杭 ${b.stakes} 本。<br>
+      保存した場所：${esc(b.folder.replace(/\//g, "\\"))}<br><a href="/home">← スタート画面</a>　<a href="/">地図を見る</a>`;
+  } catch (err) { $("cf-result").innerHTML = `<span style="color:#FFB3C8">${esc(err.message)}</span>`; }
+  $("confirm").disabled = !(photo && photo.georef);
+};
 $("file").addEventListener("change", async e => {
   const f = e.target.files[0]; if (!f) return;
   $("geo-result").textContent = "";
@@ -798,7 +868,8 @@ $("georef").onclick = async () => {
   checkCoverage();
 };
 function showGeoref(g) {
-  const name = { scale_north: "紙の縮尺と北で重ねる", scale: "紙の縮尺で大きさを決めて重ねる", similarity: "縦横同じ割合でのばして回すだけ（相似変換）", affine: "のばす・回す（アフィン変換）", projective: "斜めのゆがみも直す（射影変換）" }[g.method] || g.method;
+  if (photo && photo.georef) { const keep = $("cf-result").innerHTML; showConfirmed(); $("cf-result").innerHTML = keep; }
+  const name ={ scale_north: "紙の縮尺と北で重ねる", scale: "紙の縮尺で大きさを決めて重ねる", similarity: "縦横同じ割合でのばして回すだけ（相似変換）", affine: "のばす・回す（アフィン変換）", projective: "斜めのゆがみも直す（射影変換）" }[g.method] || g.method;
   $("geo-result").innerHTML = `地図に重ねました：<b>${name}</b>（基準点 ${g.points.length}）<br>平均のずれ <b>${g.rms_m} m</b>（目印の場所と、重ねた写真の●の差。小さいほどよく合っています）<br>写真1ピクセル ≒ ${g.ground_m_per_px} m` +
     (g.datum === "tokyo" ? `<br>旧日本測地系として直して計算しました` : "") +
     (g.note ? `<br><span style="color:#C9D6C8">${esc(g.note).replace(/\n/g, "<br>")}</span>` : "");

@@ -21,4 +21,6 @@ data/_*/
 *.lnk
 data/desktop.log
 data/prints/
+data/confirmed/
 data/last_work.json
+docs/*.pptx
