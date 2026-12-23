@@ -5,6 +5,8 @@
 
 アーバンデータチャレンジ2026 応募作品（エントリー番号 45）。作者：石 一智（茨城県北部の兼業林家）。
 
+> **審査・お試しの方へ**：[操作マニュアル（docs/MANUAL.md）](docs/MANUAL.md) の順に進めると、Windows で `setup.bat` → `start.bat` をダブルクリックし、見本の紙の写真（[docs/sample/](docs/sample/)、架空の境界）で取り込みから印刷用のPDFまで約15分で試せます。
+
 ---
 
 ## どんな困りごとを解くか
@@ -38,7 +40,8 @@
 
 ## 画面の流れ
 
-1. **古い写真の取り込み**（http://127.0.0.1:8000/georef）：手順1〜7（写真 → 青い●を探す → 緯度経度を読む → 位置合わせ → 地図の材料 → 赤い線を取り出す → 境界の杭）
+0. **スタート画面**（http://127.0.0.1:8000/start）：続きから・新しく始める・地図を見る・スマホで使う
+1. **古い写真の取り込み**（http://127.0.0.1:8000/georef）：手順1〜8（写真と四隅 → 目印の●（地図で指定）→ 位置合わせ（縮尺バーと北でも）→ 微調整 → 地図の材料 → 赤い線を取り出す／写真の上でなぞる → 境界の杭 → 確定して保存）
 2. **地図の画面**（http://127.0.0.1:8000/）：背景（今・1961〜69年・1974〜78年の航空写真）、等高線、公図、境界の候補、聞き取った境界（名前・地番・状態）、杭とずれ、山の景色の写真
 3. **スマホの画面**（http://PCの住所:8000/m）：地図の保存、現在地、境界までの距離、杭の記録、写真 → PCに送る
 
@@ -54,6 +57,10 @@
 出典：国土地理院（https://maps.gsi.go.jp/development/ichiran.html ）、法務省 登記所備付地図データ（G空間情報センター）。各データの利用規約に従っています。
 
 ## 動かし方（Windows）
+
+かんたんな方法：`setup.bat`（はじめの1回、部品を入れる）→ `start.bat`（起動。ブラウザーでスタート画面が開く）。くわしくは [docs/MANUAL.md](docs/MANUAL.md)。
+
+手で入れるとき：
 
 ```
 python -m venv .venv
@@ -78,11 +85,13 @@ uvicorn app.main:app --reload     # → http://127.0.0.1:8000
 | app/materials.py | 等高線・公図・境界の候補を、写真の範囲に合わせて用意 |
 | app/ocr.py | 手書きの読み取り（RapidOCR、PCの中だけ） |
 | app/desktop.py / app/launcher.py | デスクトップの専用ウィンドウ／困ったとき用の起動 |
-| app/static/index.html | 地図の画面 |
+| app/static/start.html | スタート画面 |
+| app/static/index.html | 地図の画面（杭とずれ、印刷用のPDF） |
+| app/report.py | 印刷用のPDF |
 | app/static/georef.html | 古い写真の画面 |
 | app/static/m.html, sw.js, manifest.webmanifest | スマホの画面（PWA、圏外対応） |
-| scripts/ | 航空写真・等高線・公図・境界の候補・タイルの事前保存、聞き取り用紙（PDF） |
-| docs/ | 応募資料 |
+| scripts/ | 航空写真・等高線・公図・境界の候補・タイルの事前保存、聞き取り用紙（PDF）、見本の紙の写真（make_demo_sheet.py） |
+| docs/ | 応募資料、操作マニュアル（MANUAL.md）、見本の紙の写真（sample/） |
 | yamashippe_assets/ | アイコンと紹介ページ |
 | DEVLOG.md | 開発日誌（日付・作業・参照した資料） |
 

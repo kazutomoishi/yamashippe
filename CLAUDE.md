@@ -76,6 +76,9 @@ uvicorn app.main:app --reload    # http://127.0.0.1:8000
 | yamashippe_assets/ | チャットで作ったアイコン案と紹介ページ（site/yamashippe.html）。README_assets.md を参照。**アイコンは案A「光る山」に決定**（2026-10-28）。app/static/icon-*.png・icon-maskable-*.png・icon.ico・favicon.png は案Aから作ったもの |
 | data/confirmed/ | 「確定して保存」で残した確定版（GitHub に上げない）。前の確定版は消さない |
 | docs/045-ヤマシッペ説明用_r*.pptx | UDC2026 本応募の説明資料（本人のドラフト r5 → r6 で今のアプリに合わせ、画面のページと使い方①②③を足した）。父の紙と山の画面が入るので GitHub に上げない |
+| docs/MANUAL.md / docs/sample/ | 審査・お試し用の操作マニュアルと、見本の紙の写真（国土地理院 1974〜78年の空中写真、日立市かみね公園のあたり、架空の境界と青い●4つ。scripts/make_demo_sheet.py で作る）。●の番号はアプリが決めるので、マニュアルは「紙の上の場所」で緯度経度を示す |
+| setup.bat / start.bat | 審査員用：部品を入れる（.venv を作って pip install）／起動（app.launcher）。英数字だけ・CRLF |
+| data/_shinsa_test/ | 12/23 に GitHub から取ってきた試しの写し（setup → 起動 → 見本で取り込み〜PDF まで通った）。消してよい |
 | data/stakes/stakes.geojson | 境界の杭の記録（GPS／受信機の数字／行けない）。取り消しは印を付けて残す |
 | data/fieldphotos/ | スマホで撮った山の景色の写真と、撮った場所・目印（GitHub に上げない） |
 | data/tiles/ | スマホ用に中継した地図タイル（GitHub に上げない） |
