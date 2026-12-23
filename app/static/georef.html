@@ -223,6 +223,7 @@
         <p class="hint" style="margin:2px 0 4px">「写真の上に手で描く」を押してから、真ん中の写真で赤線の上を、<b>マウスのボタンを押したまま</b>なぞります（何回に分けてもつながります。クリックで点を打つこともできます）。写真を動かすときは<b>右ボタン</b>でドラッグ、拡大はホイール。ぐるっと一周したら「閉じて保存」。「1つ戻す」は、最後になぞった1本を消します。地図の画面の「聞き取った境界」に入り、スマホにも出せます。</p>
         <div class="row"><button id="trace" disabled>写真の上に手で描く</button><button id="trace-undo" disabled>1つ戻す</button><button id="trace-save" class="primary" disabled>閉じて保存</button></div>
         <div id="trace-msg" class="hint"></div>
+        <div id="trace-list" class="hint"></div>
       </div>
     </div>
 
@@ -679,11 +680,17 @@ async function showTraced() {
   const feats = [];
   try {
     const lay = await (await fetch("/api/layers")).json();
-    for (const b of (lay.boundaries || []).filter(b => b.latest && b.source.startsWith("hand-"))) {
+    allBounds = lay.boundaries || [];
+    tracedList = [];
+    for (const b of allBounds.filter(b => b.latest && b.source.startsWith("hand-"))) {
       const gj = await (await fetch(b.url)).json();
-      (gj.features || []).filter(f => f.properties && f.properties["写真ID"] === photo.id).forEach(f => feats.push(f));
+      const mine = (gj.features || []).filter(f => f.properties && f.properties["写真ID"] === photo.id);
+      mine.forEach(f => feats.push(f));
+      if (mine.length) tracedList.push({ name: b.name, source: b.source, stamp: b.stamp, when: b.when, area: mine[0].properties["面積_m2"] });
     }
   } catch (_) { return; }
+  tracedList.sort((a, b) => a.stamp < b.stamp ? 1 : -1);
+  renderTracedList();
   const gj = { type: "FeatureCollection", features: feats };
   const put = () => {
     if (map.getSource("traced")) map.getSource("traced").setData(gj);
@@ -692,11 +699,43 @@ async function showTraced() {
   if (styleReady) put(); else map.once("style.load", put);  // 地図のタイルを読んでいる最中でも、線は足せる
 }
 
+// この写真で描いた境界の一覧（要らない線は片付ける）
+let tracedList = [], allBounds = [], traceRedo = "";
+function renderTracedList() {
+  const box = $("trace-list"); box.innerHTML = "";
+  if (!tracedList.length) return;
+  const h = document.createElement("div"); h.innerHTML = "<b>この写真で描いた境界</b>（右の地図の赤い線）"; box.append(h);
+  tracedList.forEach((t, i) => {
+    const row = document.createElement("div"); row.style.cssText = "display:flex;align-items:center;gap:6px;margin-top:4px";
+    const s = document.createElement("span"); s.style.flex = "1";
+    s.textContent = `${i === 0 ? "いちばん新しい線" : "前の線"}：${t.when}（約 ${Number(t.area || 0).toLocaleString()} m²）`;
+    const btn = document.createElement("button"); btn.type = "button"; btn.textContent = "片付ける";
+    btn.title = "地図から外します（data/boundaries/_archive に移すだけで、消しません）";
+    btn.onclick = async () => {
+      if (!confirm(`${t.when} に描いた線を片付けますか？\n（地図から外して data\\boundaries\\_archive に移すだけで、消しません）`)) return;
+      for (const b of allBounds.filter(b => b.source === t.source)) {   // 描き直す前の形もいっしょに片付ける
+        const r = await fetch(`/api/boundaries/${encodeURIComponent(b.name)}/archive`, { method: "POST" });
+        if (!r.ok) { alert((await r.json()).detail); return; }
+      }
+      await showTraced();
+      $("trace-msg").textContent = "片付けました。";
+    };
+    row.append(s, btn); box.append(row);
+  });
+}
+
 // 写真の上で手で描く
 $("trace").onclick = () => {
   if (!(photo && photo.georef)) { $("trace-msg").innerHTML = `<span style="color:#FFB3C8">先に手順3の「計算して地図に重ねる」をしてください。</span>`; return; }
   if (mode === "trace") { if (tracePts.length && !confirm("描いた点を消して、やめますか？")) return; tracePts = []; setMode(null); draw(); return; }
-  tracePts = []; traceStrokes = []; $("trace-msg").textContent = ""; setMode("trace");
+  traceRedo = "";
+  if (tracedList.length) {
+    const t = tracedList[0];
+    if (confirm(`前に描いた線（${t.when}）があります。\n\nOK：その線を描き直す（前の線は地図から消え、古い結果として残ります）\nキャンセル：別の境界として、もう1つ描く`)) traceRedo = t.name;
+  }
+  tracePts = []; traceStrokes = [];
+  $("trace-msg").textContent = traceRedo ? "描き直しています。保存すると、前の線と入れかわります。" : "";
+  setMode("trace");
 };
 $("trace-undo").onclick = () => { tracePts.length = traceStrokes.length ? traceStrokes.pop() : Math.max(0, tracePts.length - 1); setMode("trace"); draw(); };
 $("trace-save").onclick = async () => {
@@ -706,11 +745,12 @@ $("trace-save").onclick = async () => {
     const r1 = await fetch(`/api/oldphotos/${photo.id}/to_lonlat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ points: tracePts }) });
     const b1 = await r1.json(); if (!r1.ok) throw new Error(b1.detail);
     const r2 = await fetch("/api/boundaries/hand", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ coordinates: b1.coordinates, 見た写真: `紙の写真「${photo.name}」`, 写真ID: photo.id }) });
+      body: JSON.stringify({ coordinates: b1.coordinates, 見た写真: `紙の写真「${photo.name}」`, 写真ID: photo.id, 元: traceRedo }) });
     const b2 = await r2.json(); if (!r2.ok) throw new Error(b2.detail);
     await showTraced();
+    const redone = !!traceRedo; traceRedo = "";
     tracePts = []; traceStrokes = []; setMode(null); draw();
-    $("trace-msg").innerHTML = `<b>保存しました</b>（面積 約 ${Number(b2.面積_m2).toLocaleString()} m²）。右の地図に赤い線で出ています。地図の画面の「聞き取った境界」で、名前・地番を入れられます。`;
+    $("trace-msg").innerHTML = `<b>${redone ? "描き直して保存しました" : "保存しました"}</b>（面積 約 ${Number(b2.面積_m2).toLocaleString()} m²）。右の地図に赤い線で出ています。地図の画面の「聞き取った境界」で、名前・地番を入れられます。`;
   } catch (err) { $("trace-msg").innerHTML = `<span style="color:#FFB3C8">${esc(err.message)}</span>`; setMode("trace"); }
 };
 
