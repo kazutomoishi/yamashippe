@@ -24,3 +24,12 @@ data/prints/
 data/confirmed/
 data/last_work.json
 docs/*.pptx
+data/thumbs/
+data/drafts/
+yamashippe_chikei.json
+yamashippe_kenshou.json
+# 応募書類は上げない（2026-12-24 本人の決定）
+*.pdf
+*.ppt
+*.pptx
+docs/udc2026_*.md
